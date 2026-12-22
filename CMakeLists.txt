@@ -74,7 +74,7 @@ if (NETCDF)
   target_link_libraries(pumgen-core PUBLIC ${NetCDF_LIBRARY})
   target_compile_definitions(pumgen-core PUBLIC USE_NETCDF)
   set(INSTALL_RPATH "${NetCDF_LIBRARY_DIR}")
-  
+
   find_package(HDF5 REQUIRED COMPONENTS C HL)
 else()
   find_package(HDF5 REQUIRED COMPONENTS C)
