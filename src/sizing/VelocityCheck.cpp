@@ -12,6 +12,9 @@
 #include <sstream>
 #include <string>
 
+#include "VelocityAwareMeshSize.h"
+#include "VelocityAwareSettings.h"
+#include "tinyxml2/tinyxml2.h"
 #include "utils/logger.h"
 
 namespace {
@@ -78,10 +81,24 @@ double distance(const std::array<double, 3>& a, const std::array<double, 3>& b) 
                    (a[2] - b[2]) * (a[2] - b[2]));
 }
 
+VelocityAwareRefinementSettings readSettings(const std::string& file) {
+  tinyxml2::XMLDocument doc;
+  if (doc.LoadFile(file.c_str()) != tinyxml2::XML_SUCCESS) {
+    logError() << "Could not read" << file.c_str();
+  }
+  auto settings = readVelocityAwareSettings(doc);
+  if (!settings.isVelocityAwareRefinementOn()) {
+    logError() << "No refinement cuboid in" << file.c_str();
+  }
+  return settings;
+}
+
 } // namespace
 
-void checkVelocityAwareMeshSize(const VelocityAwareMeshSize& meshSize, const CellVertices& cells,
+void checkVelocityAwareMeshSize(const std::string& settingsFile, const CellVertices& cells,
                                 const std::vector<int>& groups, MPI_Comm comm) {
+  const VelocityAwareMeshSize meshSize(readSettings(settingsFile));
+
   RatioStatistics meanEdge;
   RatioStatistics longestEdge;
   std::uint64_t checked = 0;

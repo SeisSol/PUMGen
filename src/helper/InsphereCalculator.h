@@ -52,4 +52,9 @@ class CellVertices {
  */
 std::vector<double> calculateInsphere(const CellVertices& cells);
 
+/**
+ * The smallest insphere radius of all cells of all ranks; infinity if there are none.
+ */
+double smallestInsphere(const CellVertices& cells, MPI_Comm comm);
+
 #endif // PUMGEN_SRC_HELPER_INSPHERECALCULATOR_H_

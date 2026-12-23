@@ -46,6 +46,7 @@ endif()
 add_library(pumgen-core STATIC
   ${CMAKE_CURRENT_SOURCE_DIR}/src/meshreader/GambitReader.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/mesh/CellType.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/mesh/MeshSummary.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/mesh/QuadraticCell.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/meshreader/GMSHBuilder.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/meshreader/GMSHParser.cpp
@@ -54,10 +55,15 @@ add_library(pumgen-core STATIC
   ${CMAKE_CURRENT_SOURCE_DIR}/src/meshreader/MshInput.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/meshreader/Msh4Index.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/meshreader/DistributedGMSHReader.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/input/MeshSource.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/input/ParallelVertexFilter.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/src/helper/BoundaryFormat.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/helper/InsphereCalculator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/helper/MPIConvenience.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/output/BoundaryFormat.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/output/Hdf5.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/output/PumlFile.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/output/VtkHdf.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/output/Xdmf.cpp
   )
 
 target_include_directories(pumgen-core PUBLIC
@@ -217,7 +223,10 @@ endif()
 if(SIMMETRIX AND SIM_PS_KRNL_LIB_DIR)
   set(INSTALL_RPATH "${SIM_PS_KRNL_LIB_DIR}:${INSTALL_RPATH}")
 endif()
-add_executable(pumgen ${CMAKE_CURRENT_SOURCE_DIR}/src/pumgen.cpp)
+add_executable(pumgen
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/pumgen.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/Options.cpp
+)
 target_link_libraries(pumgen PRIVATE pumgen-core)
 # the version the mesh files name as their generator
 set(PUMGEN_VERSION "unknown")

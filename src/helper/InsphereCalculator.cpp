@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <iterator>
+#include <limits>
 #include <mpi.h>
 #include <unordered_map>
 
@@ -176,4 +177,14 @@ std::vector<double> calculateInsphere(const CellVertices& cells) {
   }
 
   return inspheres;
+}
+
+double smallestInsphere(const CellVertices& cells, MPI_Comm comm) {
+  double smallest = std::numeric_limits<double>::infinity();
+  const auto inspheres = calculateInsphere(cells);
+  if (!inspheres.empty()) {
+    smallest = *std::min_element(inspheres.begin(), inspheres.end());
+  }
+  MPI_Allreduce(MPI_IN_PLACE, &smallest, 1, MPI_DOUBLE, MPI_MIN, comm);
+  return smallest;
 }
