@@ -181,8 +181,8 @@ PumlFileLayout writePumlFile(const Mesh& mesh, const MeshSummary& summary,
 
   if (summary.mixed) {
     addVtkHdfView(file, writer, mesh, summary, comm);
-    logInfo() << "The cells are of several kinds, which XDMF cannot describe; the mesh file is a "
-                 "VTKHDF file as well, which ParaView opens directly";
+    logInfo() << "The cells are of several kinds, which XDMF cannot describe. Hence, the mesh file "
+                 "is a VTKHDF file as well: ParaView opens it itself, with its VTKHDF reader.";
   } else if (options.vtkHdf) {
     logInfo() << "Writing the VTKHDF view";
     addVtkHdfView(file, writer, mesh, summary, comm);

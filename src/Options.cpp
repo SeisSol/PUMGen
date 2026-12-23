@@ -37,8 +37,8 @@ void declareOptions(utils::Args& args) {
   args.addOption("filter-chunksize", 0, "Chunksize for filters (default=4096).",
                  utils::Args::Required, false);
   args.addOption("vtkhdf", 0,
-                 "Make the mesh file a VTKHDF file as well, which VTK and ParaView open directly, "
-                 "also for cells of one kind; the file then needs HDF5 1.10 to be read",
+                 "Make the mesh file a VTKHDF file as well, which the VTKHDF reader of ParaView "
+                 "opens, also for cells of one kind; the file then needs HDF5 1.10 to be read",
                  utils::Args::No, false);
   args.addOption("chunksize", 0, "Chunksize for writing (default=1 GiB).", utils::Args::Required,
                  false);
