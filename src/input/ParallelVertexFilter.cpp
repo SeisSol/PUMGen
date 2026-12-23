@@ -39,12 +39,7 @@ double removeRoundError(double value) {
 
 std::vector<double> removeRoundErrors(const std::vector<double>& values) {
   std::vector<double> rounded(values.size());
-#ifdef _OPENMP
-#pragma omp parallel for schedule(static)
-#endif
-  for (std::size_t i = 0; i < values.size(); ++i) {
-    rounded[i] = removeRoundError(values[i]);
-  }
+  std::transform(values.begin(), values.end(), rounded.begin(), removeRoundError);
   return rounded;
 }
 
