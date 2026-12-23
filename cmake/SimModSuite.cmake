@@ -52,7 +52,7 @@ else()
   message(STATUS "Licenses for SimModSuite: license files without RLM")
   if(SIM_RLM STREQUAL "AUTO")
     message(WARNING "SimModSuite has been installed without SimLicense. From 2027 on, Simmetrix "
-      "only issues licenses for RLM, which need it (see README.md).")
+      "only issues licenses for RLM, which need it (see docs/building.md).")
   endif()
 endif()
 
