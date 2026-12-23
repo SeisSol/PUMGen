@@ -134,7 +134,9 @@ std::string currentTime(MPI_Comm comm) {
 
 PumlFileLayout writePumlFile(const Mesh& mesh, const MeshSummary& summary,
                              const PumlFileOptions& options, MPI_Comm comm) {
+  // what cannot be written has to be found before there is a file
   const auto boundaryFormat = boundaryFormatFor(options.boundaryType, summary.maxFaces);
+  checkBoundaries(mesh.boundaries, boundaryFormat, comm);
 
   const auto file = createFile(options.file, options.vtkHdf && !summary.mixed, comm);
   const hdf5::DatasetWriter writer(file, options.storage, comm);

@@ -313,6 +313,17 @@ pumgen_add_test(
   gambit.nonumber RANKS 1 SOURCE gambit INPUT ${PUMGEN_TEST_OUTPUT}/layered-nonumber.neu
   EXPECT_OUTPUT "The 200 faces of the set \"free surface\" get the boundary condition 0")
 
+# a boundary condition which needs more than the 8 bits per face of the default format
+file(READ ${PUMGEN_TEST_FIXTURES}/layered.neu gambit)
+string(REPLACE "PhysicalSurface103" "PhysicalSurface400" gambit "${gambit}")
+file(WRITE ${PUMGEN_TEST_OUTPUT}/layered-large.neu "${gambit}")
+pumgen_add_test(gambit.large-boundary RANKS 1 SOURCE gambit
+                INPUT ${PUMGEN_TEST_OUTPUT}/layered-large.neu
+                EXPECT_ERROR "boundary condition 300 is larger than 255 .*--boundarytype=i64")
+pumgen_add_test(gambit.large-boundary.i64.np2 RANKS 2 SOURCE gambit
+                INPUT ${PUMGEN_TEST_OUTPUT}/layered-large.neu ARGS --boundarytype=i64
+                EXPECT_OUTPUT "Boundary conditions of the inner faces: 300 ")
+
 # the XDMF file: the cells of a higher-order mesh with their vertices only, the precision of
 # compacted integers, and the file name next to an output in a directory whose name ends in .h5
 pumgen_add_test(

@@ -4,6 +4,8 @@
 #ifndef PUMGEN_SRC_OUTPUT_BOUNDARYFORMAT_H_
 #define PUMGEN_SRC_OUTPUT_BOUNDARYFORMAT_H_
 
+#include <mpi.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -41,10 +43,13 @@ struct BoundaryFormat {
  */
 BoundaryFormat boundaryFormatFor(std::optional<BoundaryType> type, std::size_t maxFaces);
 
+/** Ends the program if a boundary condition of a rank does not fit into the format. Collective. */
+void checkBoundaries(const std::vector<int>& faces, const BoundaryFormat& format, MPI_Comm comm);
+
 /**
  * Packs the boundary conditions of the first four faces of every cell into one integer, with
  * bitsPerFace bits per face, the first face in the lowest bits. The faces hold as many conditions
- * per cell as its kind has faces. A condition which does not fit is an error.
+ * per cell as its kind has faces, all of which have to fit.
  */
 std::vector<std::uint64_t> packBoundaries(const std::vector<int>& faces,
                                           const std::vector<CellType>& cellTypes, int bitsPerFace);

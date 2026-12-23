@@ -41,19 +41,38 @@ BoundaryFormat boundaryFormatFor(std::optional<BoundaryType> type, std::size_t m
   return format;
 }
 
+void checkBoundaries(const std::vector<int>& faces, const BoundaryFormat& format, MPI_Comm comm) {
+  if (format.bitsPerFace == 0) {
+    return;
+  }
+  int smallest = 0;
+  int largest = 0;
+  for (const int value : faces) {
+    smallest = std::min(smallest, value);
+    largest = std::max(largest, value);
+  }
+  MPI_Allreduce(MPI_IN_PLACE, &smallest, 1, MPI_INT, MPI_MIN, comm);
+  MPI_Allreduce(MPI_IN_PLACE, &largest, 1, MPI_INT, MPI_MAX, comm);
+
+  const int limit = (1 << format.bitsPerFace) - 1;
+  if (smallest < 0) {
+    logError() << "The boundary condition" << smallest << "is negative";
+  }
+  if (largest > limit) {
+    logError() << "The boundary condition" << largest << "is larger than" << limit
+               << ", where the format" << format.name
+               << "ends; --boundarytype=i64 takes numbers up to 65535, and i32x4 any number.";
+  }
+}
+
 std::vector<std::uint64_t> packBoundaries(const std::vector<int>& faces,
                                           const std::vector<CellType>& cellTypes, int bitsPerFace) {
-  const std::uint64_t largest = (std::uint64_t{1} << bitsPerFace) - 1;
   std::vector<std::uint64_t> packed(cellTypes.size(), 0);
   std::size_t first = 0;
   for (std::size_t cell = 0; cell < cellTypes.size(); ++cell) {
     const auto faceCount = shapeOf(cellTypes[cell]).faceCount;
     for (std::size_t face = 0; face < std::min(faceCount, PackedFaces); ++face) {
-      const int value = faces[first + face];
-      if (value < 0 || static_cast<std::uint64_t>(value) > largest) {
-        logError() << "Cannot handle boundary condition" << value;
-      }
-      packed[cell] |= static_cast<std::uint64_t>(value) << (face * bitsPerFace);
+      packed[cell] |= static_cast<std::uint64_t>(faces[first + face]) << (face * bitsPerFace);
     }
     first += faceCount;
   }
