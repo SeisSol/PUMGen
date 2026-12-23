@@ -45,6 +45,18 @@ if(NOT result EQUAL 0)
   message(FATAL_ERROR "pumgen failed: ${result}")
 endif()
 
+# the version of the file format, behind its signature: 2 is the one of HDF5 1.8, and 3 the one of
+# HDF5 1.10, which the virtual dataset of the VTKHDF view needs
+file(READ "${OUTPUT}" format OFFSET 8 LIMIT 1 HEX)
+if("${COMMAND}" MATCHES "--vtkhdf")
+  set(expected_format 03)
+else()
+  set(expected_format 02)
+endif()
+if(NOT format STREQUAL expected_format)
+  message(FATAL_ERROR "The version of the file format is ${format} instead of ${expected_format}")
+endif()
+
 if(DEFINED EXPECT_OUTPUT AND NOT log MATCHES "${EXPECT_OUTPUT}")
   message(FATAL_ERROR "The output does not match \"${EXPECT_OUTPUT}\"")
 endif()

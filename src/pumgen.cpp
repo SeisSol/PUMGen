@@ -709,17 +709,15 @@ int main(int argc, char* argv[]) {
   // Create the H5 file
   hid_t h5falist = H5Pcreate(H5P_FILE_ACCESS);
   checkH5Err(h5falist);
-  // the VTKHDF view of cells of one kind needs a virtual dataset, which HDF5 1.10 brought
+  // older versions of HDF5 than the one of PUMGen can read the file as well; the VTKHDF view of
+  // cells of one kind needs a virtual dataset, which HDF5 1.10 brought
   const bool virtualView = args.isSet("vtkhdf") && !mixed;
-#if defined(H5F_LIBVER_V18) && defined(H5F_LIBVER_V110)
-  if (virtualView) {
-    checkH5Err(H5Pset_libver_bounds(h5falist, H5F_LIBVER_V110, H5F_LIBVER_LATEST));
-  } else {
-    checkH5Err(H5Pset_libver_bounds(h5falist, H5F_LIBVER_V18, H5F_LIBVER_V18));
-  }
+#if H5_VERSION_GE(1, 10, 2)
+  const auto format = virtualView ? H5F_LIBVER_V110 : H5F_LIBVER_V18;
 #else
-  checkH5Err(H5Pset_libver_bounds(h5falist, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST));
+  const auto format = H5F_LIBVER_LATEST;
 #endif
+  checkH5Err(H5Pset_libver_bounds(h5falist, format, format));
   checkH5Err(H5Pset_fapl_mpio(h5falist, MPI_COMM_WORLD, MPI_INFO_NULL));
   hid_t h5file = H5Fcreate(outputFile.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, h5falist);
   checkH5Err(h5file);
