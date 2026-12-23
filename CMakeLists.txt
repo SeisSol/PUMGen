@@ -77,6 +77,7 @@ add_library(pumgen-core STATIC
   src/meshreader/GMSHParser.cpp
   src/meshreader/GMSHReader.cpp
   src/meshreader/GambitReader.cpp
+  src/meshreader/LostConditions.cpp
   src/meshreader/Msh4Index.cpp
   src/meshreader/MshInput.cpp
   src/meshreader/ParallelGambitReader.cpp

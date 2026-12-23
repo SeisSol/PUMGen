@@ -9,13 +9,16 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <utility>
 #include <vector>
 
+#include "LostConditions.h"
 #include "Msh4Index.h"
 #include "helper/Distributor.h"
 #include "helper/Exchange.h"
 #include "mesh/CellType.h"
+#include "mesh/ConditionCounts.h"
 #include "mesh/FaceKey.h"
 #include "mesh/Identification.h"
 #include "mesh/PhysicalName.h"
@@ -514,6 +517,7 @@ class DistributedGMSHReader {
 
     const auto received = exchangeByRank(queries, comm);
     std::vector<std::vector<FaceQuery>>().swap(queries);
+    std::vector<bool> belongsToCell(faceTable.size());
     std::vector<std::vector<FaceReply>> replies(size);
     for (int r = 0; r < size; ++r) {
       for (const auto& query : received[r]) {
@@ -523,8 +527,20 @@ class DistributedGMSHReader {
         if (upper - lower > 1) {
           logError() << "A face of an element exists multiple times in the surface mesh.";
         }
+        if (lower != upper) {
+          belongsToCell[std::distance(faceTable.begin(), lower)] = true;
+        }
         replies[r].push_back({query.localFace, lower != upper ? lower->bc : NoMatch});
       }
+    }
+    ConditionCounts lost;
+    for (std::size_t face = 0; face < faceTable.size(); ++face) {
+      if (!belongsToCell[face]) {
+        ++lost[static_cast<int>(boundaryConditionOf(faceTable[face].bc))];
+      }
+    }
+    if (numCells > 0) {
+      warnOfLostConditions(sumOverRanks(lost, comm));
     }
 
     local.boundaries.assign(firstFace, 0);

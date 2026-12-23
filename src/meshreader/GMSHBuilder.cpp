@@ -10,6 +10,8 @@
 #include <stdexcept>
 #include <utility>
 
+#include "LostConditions.h"
+#include "mesh/ConditionCounts.h"
 #include "utils/logger.h"
 
 namespace puml {
@@ -137,6 +139,7 @@ Mesh prepareMesh(GMSHBuilder& builder) {
     }
     mesh.boundaries.assign(numFaces, 0);
     std::vector<std::uint8_t> onBoundary(numNodes, 0);
+    std::vector<bool> belongsToCell(builder.facets.size());
     std::vector<std::size_t> byVertices(builder.facets.size());
     std::iota(byVertices.begin(), byVertices.end(), 0);
     for (const auto& face : builder.facets) {
@@ -184,7 +187,17 @@ Mesh prepareMesh(GMSHBuilder& builder) {
           logError() << "A face of an element exists multiple times in the surface mesh.";
         }
         mesh.boundaries[cellFaces + f] = static_cast<int>(boundaryConditionOf(builder.bcs[*match]));
+        belongsToCell[*match] = true;
       }
+    }
+    ConditionCounts lost;
+    for (std::size_t facet = 0; facet < builder.facets.size(); ++facet) {
+      if (!belongsToCell[facet]) {
+        ++lost[static_cast<int>(boundaryConditionOf(builder.bcs[facet]))];
+      }
+    }
+    if (numCells > 0) {
+      warnOfLostConditions(std::move(lost));
     }
     release(builder.facets);
     release(builder.bcs);

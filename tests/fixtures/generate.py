@@ -453,6 +453,39 @@ $Elements
 $EndElements
 """
 
+# the tetrahedron with a fault, which has one of its faces, and a second one without any cell
+TINY_FAULT_V41 = """$MeshFormat
+4.1 0 8
+$EndMeshFormat
+$Entities
+0 0 1 1
+1 0 0 0 1 1 1 1 165 0
+1 0 0 0 1 1 1 1 7 0
+$EndEntities
+$Nodes
+1 5 1 5
+3 1 0 5
+1
+2
+3
+4
+5
+0 0 0
+1 0 0
+0 1 0
+0 0 1
+1 1 1
+$EndNodes
+$Elements
+2 3 1 3
+2 1 2 2
+1 1 3 2
+2 2 3 5
+3 1 4 1
+3 1 2 3 4
+$EndElements
+"""
+
 TINY_V22 = """$MeshFormat
 2.2 0 8
 $EndMeshFormat
@@ -496,6 +529,7 @@ def generate_tiny():
         .replace("1 1 2 3 4\n", "1 1 2 3 5\n"),
         "tiny-duplicate-v41.msh": TINY_V41.replace("1\n2\n3\n4\n", "1\n2\n2\n4\n"),
         "tiny-badnode-v41.msh": TINY_V41.replace("1 1 2 3 4\n", "1 1 2 3 9\n"),
+        "tiny-fault-v41.msh": TINY_FAULT_V41,
         "tiny-v22.msh": TINY_V22,
         "tiny-duplicate-v22.msh": TINY_V22.replace("3 0 1 0", "2 0 1 0"),
         "tiny-badnode-v22.msh": TINY_V22.replace("1 2 3 4\n$EndElements", "1 2 3 9\n$EndElements"),
@@ -516,6 +550,9 @@ def generate_tiny():
         with open(name, "wb") as out:
             out.write(content)
     write_reference("tiny.puml.h5", "tiny-v41.msh")
+    gmsh.clear()
+    gmsh.open("tiny-fault-v41.msh")
+    write_mesh("tiny-fault-binary-v41.msh", 4.1, binary=True)
 
 
 # the faces of the cells in the numbering of PUML, as the specification of the file format has them

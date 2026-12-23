@@ -310,6 +310,15 @@ pumgen_add_test(msh4.tiny.xdmf-path RANKS 1 SOURCE msh4 INPUT tiny-v41.msh
 pumgen_add_test(msh2.tiny-duplicateface RANKS 1 SOURCE msh2 INPUT tiny-duplicateface-v22.msh
                 EXPECT_ERROR "exists multiple times in the surface mesh")
 
+# faces of the surface mesh without a cell, whose boundary condition cannot get into the mesh
+foreach(input tiny-fault tiny-fault-binary)
+  pumgen_add_test(
+    msh4.${input}.np3 RANKS 3 SOURCE msh4 INPUT ${input}-v41.msh
+    EXPECT_OUTPUT "belong to no cell; hence, their boundary conditions are lost: 65 [(]1[)][.]")
+endforeach()
+pumgen_add_test(msh4.coarse.nothing-lost RANKS 1 SOURCE msh4 INPUT coarse-v41.msh
+                REJECT_OUTPUT "are lost")
+
 # what the check of the mesh says about a mesh without defects, and about some with defects, which are
 # only written if this is wanted
 pumgen_add_test(
