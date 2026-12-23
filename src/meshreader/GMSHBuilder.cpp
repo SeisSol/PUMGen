@@ -118,8 +118,8 @@ bool GMSHBuilder::hasHighOrder() const {
                      [](std::uint8_t order) { return order > 1; });
 }
 
-GlobalMesh prepareMesh(GMSHBuilder& builder) {
-  GlobalMesh mesh;
+Mesh prepareMesh(GMSHBuilder& builder) {
+  Mesh mesh;
   const std::size_t numNodes = builder.vertices.size();
   const std::size_t numCells = builder.cellTypes.size();
   const bool highOrder = builder.hasHighOrder();
@@ -339,37 +339,28 @@ void scatterRagged(std::vector<T>& global, std::vector<T>& local, std::uint64_t 
 }
 } // namespace
 
-LocalMesh distributeMesh(GlobalMesh& mesh, MPI_Comm comm) {
+Mesh distributeMesh(Mesh&& mesh, MPI_Comm comm) {
   int rank = 0;
+  int size = 1;
   MPI_Comm_rank(comm, &rank);
+  MPI_Comm_size(comm, &size);
+  if (size == 1) {
+    return std::move(mesh);
+  }
 
-  std::array<std::uint64_t, 4> sizes{mesh.cellTypes.size(), mesh.geometry.size() / 3,
+  std::array<std::uint64_t, 4> sizes{mesh.cellCount(), mesh.vertexCount(),
                                      mesh.identify.empty() ? 0U : 1U,
                                      mesh.orders.empty() ? 0U : 1U};
   MPI_Bcast(sizes.data(), static_cast<int>(sizes.size()), MPI_UINT64_T, 0, comm);
   const auto cells = sizes[0];
   const auto vertices = sizes[1];
 
-  LocalMesh local;
-  // the counts of the ragged arrays follow from the kinds (and orders) of the cells, which are
-  // distributed first
-  int size = 1;
-  MPI_Comm_size(comm, &size);
-  if (size == 1) {
-    local.cellTypes = std::move(mesh.cellTypes);
-    local.connectivity = std::move(mesh.connectivity);
-    local.geometry = std::move(mesh.geometry);
-    local.groups = std::move(mesh.groups);
-    local.boundaries = std::move(mesh.boundaries);
-    local.identify = std::move(mesh.identify);
-    local.orders = std::move(mesh.orders);
-    local.highOrderGeometry = std::move(mesh.highOrderGeometry);
-    local.physicalNames = std::move(mesh.physicalNames);
-    return local;
-  }
+  Mesh local;
   broadcastPhysicalNames(mesh.physicalNames, 0, comm);
   local.physicalNames = std::move(mesh.physicalNames);
 
+  // the counts of the ragged arrays follow from the kinds (and orders) of the cells, which are
+  // distributed first
   std::vector<std::size_t> vertexCounts;
   std::vector<std::size_t> faceCounts;
   std::vector<std::size_t> highOrderCounts;

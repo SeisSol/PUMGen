@@ -10,8 +10,8 @@
 #include <string>
 #include <vector>
 
-#include "MeshData.h"
 #include "SimModSuite.h"
+#include "mesh/Mesh.h"
 
 /** Where a mesh comes from, in the order of their names */
 enum class MeshSource { Gambit, Msh2, Msh4, NetCdf, Apf, SimModSuite };
@@ -29,9 +29,19 @@ struct MeshSourceOptions {
   SimModSuiteOptions simModSuite;
 };
 
+struct MeshInput {
+  /** The part of the mesh this rank holds */
+  puml::Mesh mesh;
+  /**
+   * SimModSuite, if it has created the mesh. It ends with this object, which may fail; hence, it
+   * should exist until the mesh is in its file.
+   */
+  std::shared_ptr<SimModSuite> suite;
+};
+
 /**
  * Reads or creates the mesh. Collective.
  */
-std::unique_ptr<MeshData> readMesh(const MeshSourceOptions& options, MPI_Comm comm);
+MeshInput readMesh(const MeshSourceOptions& options, MPI_Comm comm);
 
 #endif // PUMGEN_SRC_INPUT_MESHSOURCE_H_

@@ -112,7 +112,7 @@ class Extraction {
   public:
   Extraction(pGModel model, pParMesh mesh) : model(model), mesh(mesh) {}
 
-  LocalMesh run() {
+  puml::Mesh run() {
     extractVertices();
     extractCells(hasEdgeNodes());
     extractGroups();
@@ -280,7 +280,7 @@ class Extraction {
   pGModel model;
   pParMesh mesh;
   ParallelVertexFilter vertexFilter;
-  LocalMesh result;
+  puml::Mesh result;
   /** Where the vertices and the faces of every cell start */
   std::vector<std::size_t> connectivityStart;
   std::vector<std::size_t> faceStart;
@@ -288,7 +288,7 @@ class Extraction {
 
 } // namespace
 
-LocalMesh extractMesh(pGModel model, pParMesh mesh) {
+puml::Mesh extractMesh(pGModel model, pParMesh mesh) {
   logInfo() << "Iterating over mesh to get data...";
   return Extraction(model, mesh).run();
 }

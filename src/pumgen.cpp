@@ -63,47 +63,51 @@ void checkVelocity([[maybe_unused]] const std::string& settingsFile,
 #endif
 }
 
+/**
+ * Reads the mesh and writes it in the format PUML. Collective.
+ */
+void convert(const Options& options, MPI_Comm comm) {
+  int rank = 0;
+  MPI_Comm_rank(comm, &rank);
+  describe(options.output.storage);
+
+  const auto input = readMesh(options.input, comm);
+  const auto& mesh = input.mesh;
+  logInfo() << "Parsed mesh successfully, writing output...";
+  const auto summary = puml::summarize(mesh, comm);
+  describe(summary);
+
+  {
+    const CellVertices cells(mesh.cellTypes, mesh.connectivity, mesh.geometry, comm);
+    logInfo() << "Minimum insphere found:" << smallestInsphere(cells, comm);
+    if (options.velocityCheck.has_value()) {
+      checkVelocity(*options.velocityCheck, cells, mesh.groups, comm);
+    }
+  }
+
+  const auto layout = puml::writePumlFile(mesh, summary, options.output, comm);
+  if (!summary.mixed && rank == 0) {
+    logInfo() << "Writing XDMF file";
+    puml::writeXdmf(options.output.file, summary, layout);
+  }
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
   int threadSupport = MPI_THREAD_SINGLE;
   MPI_Init_thread(&argc, &argv, MPI_THREAD_MULTIPLE, &threadSupport);
-  const MPI_Comm comm = MPI_COMM_WORLD;
   int rank = 0;
-  MPI_Comm_rank(comm, &rank);
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   utils::Logger::setRank(rank);
 
   Options options;
   const auto parsed = parseOptions(argc, argv, rank == 0, options);
-  if (parsed != utils::Args::Success) {
-    MPI_Finalize();
-    return parsed == utils::Args::Help ? 0 : 1;
+  if (parsed == utils::Args::Success) {
+    convert(options, MPI_COMM_WORLD);
+    logInfo() << "Finished successfully";
   }
-  describe(options.output.storage);
-
-  auto mesh = readMesh(options.input, comm);
-  logInfo() << "Parsed mesh successfully, writing output...";
-  const auto summary = puml::summarize(*mesh, comm);
-  describe(summary);
-
-  {
-    const CellVertices cells(mesh->cellTypes(), mesh->connectivity(), mesh->geometry(), comm);
-    logInfo() << "Minimum insphere found:" << smallestInsphere(cells, comm);
-    if (options.velocityCheck.has_value()) {
-      checkVelocity(*options.velocityCheck, cells, mesh->group(), comm);
-    }
-  }
-
-  const auto layout = puml::writePumlFile(*mesh, summary, options.output, comm);
-  if (!summary.mixed && rank == 0) {
-    logInfo() << "Writing XDMF file";
-    puml::writeXdmf(options.output.file, summary, layout);
-  }
-
-  // for a model of SimModeler, this also ends SimModSuite
-  mesh.reset();
-  logInfo() << "Finished successfully";
 
   MPI_Finalize();
-  return 0;
+  return parsed == utils::Args::Error ? 1 : 0;
 }

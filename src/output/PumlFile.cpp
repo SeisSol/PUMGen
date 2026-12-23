@@ -40,14 +40,14 @@ hdf5::Handle createFile(const std::string& name, bool virtualDatasets, MPI_Comm 
  * layout of an unstructured grid of VTKHDF, a flat array with the offsets of the cells in it and
  * their kinds. Returns the size of the values.
  */
-std::size_t writeCells(const hdf5::DatasetWriter& writer, const MeshData& mesh,
+std::size_t writeCells(const hdf5::DatasetWriter& writer, const Mesh& mesh,
                        const MeshSummary& summary, MPI_Comm comm) {
   if (!summary.mixed) {
-    return writer.write<std::uint64_t>("connect", mesh.connectivity(), summary.shape->vertexCount);
+    return writer.write<std::uint64_t>("connect", mesh.connectivity, summary.shape->vertexCount);
   }
 
-  const auto& cellTypes = mesh.cellTypes();
-  const auto bytes = writer.write<std::uint64_t>("connect", mesh.connectivity());
+  const auto& cellTypes = mesh.cellTypes;
+  const auto bytes = writer.write<std::uint64_t>("connect", mesh.connectivity);
   writer.write<std::uint64_t>(
       "connect_offsets",
       cellOffsets(
@@ -62,15 +62,15 @@ std::size_t writeCells(const hdf5::DatasetWriter& writer, const MeshData& mesh,
   return bytes;
 }
 
-std::size_t writeBoundaries(const hdf5::DatasetWriter& writer, const MeshData& mesh,
+std::size_t writeBoundaries(const hdf5::DatasetWriter& writer, const Mesh& mesh,
                             const BoundaryFormat& format) {
   if (format.bitsPerFace == 0) {
     return writer.write<std::int32_t>(
-        "boundary", boundariesPerFace(mesh.boundary(), mesh.cellTypes(), format.facesPerCell),
+        "boundary", boundariesPerFace(mesh.boundaries, mesh.cellTypes, format.facesPerCell),
         format.facesPerCell);
   }
   // the packed bits are written as they are, as signed integers
-  const auto packed = packBoundaries(mesh.boundary(), mesh.cellTypes(), format.bitsPerFace);
+  const auto packed = packBoundaries(mesh.boundaries, mesh.cellTypes, format.bitsPerFace);
   return format.bitsPerFace == 8 ? writer.write<std::int32_t>("boundary", packed)
                                  : writer.write<std::int64_t>("boundary", packed);
 }
@@ -101,11 +101,11 @@ void addPhysicalNames(hid_t file, const std::string& dataset, int dimension,
  * Writes the nodes of the cells of higher order but their vertices, in the order of gmsh, with the
  * offsets of the cells in them (in values) and the order of every cell.
  */
-void writeHighOrderGeometry(hid_t file, const hdf5::DatasetWriter& writer, const MeshData& mesh,
+void writeHighOrderGeometry(hid_t file, const hdf5::DatasetWriter& writer, const Mesh& mesh,
                             MPI_Comm comm) {
-  const auto& cellTypes = mesh.cellTypes();
-  const auto& orders = mesh.orders();
-  writer.write<double>("geometry_ho", mesh.highOrderGeometry());
+  const auto& cellTypes = mesh.cellTypes;
+  const auto& orders = mesh.orders;
+  writer.write<double>("geometry_ho", mesh.highOrderGeometry);
   writer.write<std::uint64_t>("geometry_ho_offsets",
                               cellOffsets(
                                   cellTypes.size(),
@@ -132,7 +132,7 @@ std::string currentTime(MPI_Comm comm) {
 
 } // namespace
 
-PumlFileLayout writePumlFile(const MeshData& mesh, const MeshSummary& summary,
+PumlFileLayout writePumlFile(const Mesh& mesh, const MeshSummary& summary,
                              const PumlFileOptions& options, MPI_Comm comm) {
   const auto boundaryFormat = boundaryFormatFor(options.boundaryType, summary.maxFaces);
 
@@ -144,22 +144,22 @@ PumlFileLayout writePumlFile(const MeshData& mesh, const MeshSummary& summary,
   layout.connectBytes = writeCells(writer, mesh, summary, comm);
 
   logInfo() << "Writing vertices";
-  writer.write<double>("geometry", mesh.geometry(), 3);
+  writer.write<double>("geometry", mesh.geometry, 3);
 
   logInfo() << "Writing group information";
-  layout.groupBytes = writer.write<std::int32_t>("group", mesh.group());
+  layout.groupBytes = writer.write<std::int32_t>("group", mesh.groups);
 
   logInfo() << "Writing boundary condition";
   layout.boundaryBytes = writeBoundaries(writer, mesh, boundaryFormat);
   layout.boundaryColumns = boundaryFormat.facesPerCell;
 
   // the names of the groups and boundary conditions, where the source has them
-  addPhysicalNames(file, "/group", 3, mesh.physicalNames());
-  addPhysicalNames(file, "/boundary", 2, mesh.physicalNames());
+  addPhysicalNames(file, "/group", 3, mesh.physicalNames);
+  addPhysicalNames(file, "/boundary", 2, mesh.physicalNames);
 
   if (summary.identify) {
     logInfo() << "Writing vertex topology identification";
-    layout.identifyBytes = writer.write<std::uint64_t>("identify", mesh.identify());
+    layout.identifyBytes = writer.write<std::uint64_t>("identify", mesh.identify);
   }
 
   if (summary.highOrder) {

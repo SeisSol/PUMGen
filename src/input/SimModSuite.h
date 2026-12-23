@@ -10,8 +10,9 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 
-#include "MeshData.h"
+#include "mesh/Mesh.h"
 
 struct SimModSuiteOptions {
   /** The model of SimModeler (.smd) */
@@ -42,16 +43,20 @@ struct SimModSuiteOptions {
  *
  * SimModSuite runs as long as the object exists. Hence, there can be only one at a time.
  */
-class SimModSuite : public FullStorageMeshData {
+class SimModSuite {
   public:
   explicit SimModSuite(const SimModSuiteOptions& options);
-  ~SimModSuite() override;
+  ~SimModSuite();
   SimModSuite(const SimModSuite&) = delete;
   SimModSuite& operator=(const SimModSuite&) = delete;
+
+  /** The part of the mesh this rank holds; possible only once */
+  [[nodiscard]] puml::Mesh takeMesh() { return std::move(mesh); }
 
   private:
   struct Suite;
   std::unique_ptr<Suite> suite;
+  puml::Mesh mesh;
 };
 
 #endif // PUMGEN_SRC_INPUT_SIMMODSUITE_H_

@@ -10,7 +10,7 @@
 #include <cstdint>
 
 #include "CellType.h"
-#include "input/MeshData.h"
+#include "Mesh.h"
 
 namespace puml {
 
@@ -33,7 +33,7 @@ struct MeshSummary {
 };
 
 /** Sums up a distributed mesh. Collective. */
-MeshSummary summarize(const MeshData& mesh, MPI_Comm comm);
+MeshSummary summarize(const Mesh& mesh, MPI_Comm comm);
 
 } // namespace puml
 

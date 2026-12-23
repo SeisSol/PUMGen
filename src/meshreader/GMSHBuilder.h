@@ -14,8 +14,8 @@
 #include <vector>
 
 #include "GMSHMeshBuilder.h"
-#include "input/MeshData.h"
 #include "mesh/CellType.h"
+#include "mesh/Mesh.h"
 
 namespace puml {
 
@@ -60,36 +60,18 @@ class GMSHBuilder : public GMSHMeshBuilder {
 };
 
 /**
- * A whole mesh, as rank 0 holds it before distributing it.
- */
-struct GlobalMesh {
-  std::vector<CellType> cellTypes;
-  /** The vertices of all cells, one cell after the other */
-  std::vector<std::uint64_t> connectivity;
-  std::vector<double> geometry;
-  std::vector<int> groups;
-  /** As many per cell as its kind has faces */
-  std::vector<int> boundaries;
-  std::vector<std::uint64_t> identify;
-  /** Empty if all cells are linear */
-  std::vector<std::uint8_t> orders;
-  std::vector<double> highOrderGeometry;
-  std::vector<PhysicalName> physicalNames;
-};
-
-/**
  * Turns what the parser read into the mesh to write, consuming the builder. In a mesh with cells of
  * higher order, the vertices are the nodes that are a vertex of a cell, numbered in the order of
  * the nodes; the other nodes of a cell go to its higher-order geometry. The boundary conditions of
  * the surface mesh are assigned to the faces of the cells.
  */
-GlobalMesh prepareMesh(GMSHBuilder& builder);
+Mesh prepareMesh(GMSHBuilder& builder);
 
 /**
  * Sends every rank its part of the mesh rank 0 holds: the chunks of getChunksize of the cells and
  * of the vertices. Collective.
  */
-LocalMesh distributeMesh(GlobalMesh& mesh, MPI_Comm comm);
+Mesh distributeMesh(Mesh&& mesh, MPI_Comm comm);
 
 } // namespace puml
 

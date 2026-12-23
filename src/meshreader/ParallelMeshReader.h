@@ -35,7 +35,7 @@ template <class R> class ParallelMeshReader {
   R m_serialReader;
 
   public:
-  constexpr static bool ProvidesLocalMesh = false;
+  constexpr static bool ProvidesMesh = false;
   ParallelMeshReader(MPI_Comm comm = MPI_COMM_WORLD)
       : m_nVertices(0), m_nElements(0), m_nBoundaries(0), m_comm(comm) {
     init();

@@ -7,8 +7,10 @@
 
 #include <mpi.h>
 
+#include <utility>
+
 #include "GMSHBuilder.h"
-#include "input/MeshData.h"
+#include "mesh/Mesh.h"
 #include "utils/logger.h"
 
 namespace puml {
@@ -18,7 +20,7 @@ namespace puml {
  */
 template <typename P> class ParallelGMSHReader {
   public:
-  constexpr static bool ProvidesLocalMesh = true;
+  constexpr static bool ProvidesMesh = true;
 
   explicit ParallelGMSHReader(MPI_Comm comm = MPI_COMM_WORLD) : comm(comm) {}
 
@@ -43,11 +45,12 @@ template <typename P> class ParallelGMSHReader {
   /**
    * The part of the mesh of this rank. Collective, and possible only once.
    */
-  LocalMesh read() { return distributeMesh(mesh, comm); }
+  Mesh read() { return distributeMesh(std::move(mesh), comm); }
 
   private:
   MPI_Comm comm;
-  GlobalMesh mesh;
+  /** The whole mesh on rank 0 */
+  Mesh mesh;
 };
 
 } // namespace puml

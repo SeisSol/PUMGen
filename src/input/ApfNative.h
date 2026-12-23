@@ -9,16 +9,13 @@
 
 #include <string>
 
-#include "MeshData.h"
+#include "mesh/Mesh.h"
 
 /**
- * A mesh of tetrahedra in the format of PUMI/APF (.smb), which has to consist of one part per
+ * Reads a mesh of tetrahedra in the format of PUMI/APF (.smb), which has to consist of one part per
  * rank. The groups are in the tag "group" of its cells, the boundary conditions in the tag
- * "boundary condition" of its faces.
+ * "boundary condition" of its faces. Collective among all ranks.
  */
-class ApfNative : public FullStorageMeshData {
-  public:
-  explicit ApfNative(const std::string& file);
-};
+puml::Mesh readApfMesh(const std::string& file);
 
 #endif // PUMGEN_SRC_INPUT_APFNATIVE_H_

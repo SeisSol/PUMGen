@@ -47,7 +47,7 @@ void addVirtualConnectivity(hid_t file, std::uint64_t cells, std::uint64_t width
 
 } // namespace
 
-void addVtkHdfView(hid_t file, const hdf5::DatasetWriter& writer, const MeshData& mesh,
+void addVtkHdfView(hid_t file, const hdf5::DatasetWriter& writer, const Mesh& mesh,
                    const MeshSummary& summary, MPI_Comm comm) {
   int rank = 0;
   MPI_Comm_rank(comm, &rank);
@@ -62,7 +62,7 @@ void addVtkHdfView(hid_t file, const hdf5::DatasetWriter& writer, const MeshData
     hdf5::addFixedLengthAttribute(group, "Type", "UnstructuredGrid");
   }
 
-  std::uint64_t connectivityLength = mesh.connectivity().size();
+  std::uint64_t connectivityLength = mesh.connectivity.size();
   MPI_Allreduce(MPI_IN_PLACE, &connectivityLength, 1, MPI_UINT64_T, MPI_SUM, comm);
   const hdf5::DatasetWriter plainWriter(file, {}, comm);
   writeNumber(plainWriter, "VTKHDF/NumberOfPoints", summary.vertices, rank);

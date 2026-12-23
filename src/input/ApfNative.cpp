@@ -68,68 +68,68 @@ apf::MeshTag* findTag(apf::Mesh2* mesh, const char* name) {
 
 } // namespace
 
-ApfNative::ApfNative(const std::string& file) {
+puml::Mesh readApfMesh(const std::string& file) {
   constexpr std::size_t CellVertices = 4;
+  constexpr std::size_t CellFaces = 4;
 
   Communicator communicator;
   // the mesh has all that is needed, and any geometric model fits to this one
   gmi_register_null();
-  apf::Mesh2* mesh = communicator.load(".null", file.c_str());
+  apf::Mesh2* source = communicator.load(".null", file.c_str());
 
-  if (apf::alignMdsMatches(mesh)) {
+  if (apf::alignMdsMatches(source)) {
     logWarning() << "Fixed misaligned matches";
   }
-  mesh->verify();
-  apf::GlobalNumbering* vertexNumbers = apf::makeGlobal(apf::numberOwnedNodes(mesh, "vertices"));
+  source->verify();
+  apf::GlobalNumbering* vertexNumbers = apf::makeGlobal(apf::numberOwnedNodes(source, "vertices"));
   apf::synchronize(vertexNumbers);
 
-  setup(apf::countOwned(mesh, 3), apf::countOwned(mesh, 0));
+  auto mesh = puml::tetrahedra(apf::countOwned(source, 3), apf::countOwned(source, 0));
 
-  iterate(mesh, 3, [&](std::size_t cell, apf::MeshEntity* element) {
-    if (mesh->getType(element) != apf::Mesh::TET) {
+  iterate(source, 3, [&](std::size_t cell, apf::MeshEntity* element) {
+    if (source->getType(element) != apf::Mesh::TET) {
       logError() << "Only tetrahedra are supported in APF meshes";
     }
     apf::NewArray<long> numbers;
     apf::getElementNumbers(vertexNumbers, element, numbers);
     for (std::size_t i = 0; i < CellVertices; ++i) {
-      connectivityData[cell * CellVertices + i] = static_cast<std::uint64_t>(numbers[i]);
+      mesh.connectivity[cell * CellVertices + i] = static_cast<std::uint64_t>(numbers[i]);
     }
   });
 
-  std::unique_ptr<apf::Sharing> sharing(apf::getSharing(mesh));
+  std::unique_ptr<apf::Sharing> sharing(apf::getSharing(source));
   std::size_t ownedVertices = 0;
-  iterate(mesh, 0, [&](std::size_t /*unused*/, apf::MeshEntity* vertex) {
+  iterate(source, 0, [&](std::size_t /*unused*/, apf::MeshEntity* vertex) {
     if (sharing->isOwned(vertex)) {
       apf::Vector3 point;
-      mesh->getPoint(vertex, 0, point);
-      point.toArray(&geometryData[ownedVertices * 3]);
+      source->getPoint(vertex, 0, point);
+      point.toArray(&mesh.geometry[ownedVertices * 3]);
       ++ownedVertices;
     }
   });
   sharing.reset();
 
-  if (auto* tag = findTag(mesh, "group")) {
-    iterate(mesh, 3, [&](std::size_t cell, apf::MeshEntity* element) {
-      if (mesh->hasTag(element, tag)) {
-        mesh->getIntTag(element, tag, &groupData[cell]);
+  if (auto* tag = findTag(source, "group")) {
+    iterate(source, 3, [&](std::size_t cell, apf::MeshEntity* element) {
+      if (source->hasTag(element, tag)) {
+        source->getIntTag(element, tag, &mesh.groups[cell]);
       }
     });
   }
 
-  if (auto* tag = findTag(mesh, "boundary condition")) {
-    iterate(mesh, 3, [&](std::size_t cell, apf::MeshEntity* element) {
+  if (auto* tag = findTag(source, "boundary condition")) {
+    iterate(source, 3, [&](std::size_t cell, apf::MeshEntity* element) {
       apf::Downward faces;
-      mesh->getDownward(element, 2, faces);
-      for (int i = 0; i < static_cast<int>(TetrahedronFaces); ++i) {
-        if (mesh->hasTag(faces[i], tag)) {
-          int condition = 0;
-          mesh->getIntTag(faces[i], tag, &condition);
-          setBoundary(cell, i, condition);
+      source->getDownward(element, 2, faces);
+      for (std::size_t i = 0; i < CellFaces; ++i) {
+        if (source->hasTag(faces[i], tag)) {
+          source->getIntTag(faces[i], tag, &mesh.boundaries[cell * CellFaces + i]);
         }
       }
     });
   }
 
-  mesh->destroyNative();
-  apf::destroyMesh(mesh);
+  source->destroyNative();
+  apf::destroyMesh(source);
+  return mesh;
 }

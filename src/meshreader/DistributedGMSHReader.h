@@ -22,8 +22,8 @@
 #include "Msh4Index.h"
 #include "helper/Distributor.h"
 #include "helper/MPIConvenience.h"
-#include "input/MeshData.h"
 #include "mesh/CellType.h"
+#include "mesh/Mesh.h"
 #include "third_party/MPITraits.h"
 #include "utils/logger.h"
 
@@ -131,7 +131,7 @@ constexpr std::uint64_t Piece = std::uint64_t{1} << 20;
  */
 class DistributedGMSHReader {
   public:
-  constexpr static bool ProvidesLocalMesh = true;
+  constexpr static bool ProvidesMesh = true;
 
   explicit DistributedGMSHReader(MPI_Comm comm = MPI_COMM_WORLD) : comm(comm) {
     MPI_Comm_rank(comm, &rank);
@@ -162,7 +162,7 @@ class DistributedGMSHReader {
   /**
    * The part of the mesh of this rank; possible only once.
    */
-  LocalMesh read() { return std::move(local); }
+  Mesh read() { return std::move(local); }
 
   private:
   using Face = std::array<std::uint64_t, MaxFaceVertices>;
@@ -629,7 +629,7 @@ class DistributedGMSHReader {
   /** Which nodes are vertices, and how many vertices come before the nodes of each word */
   std::vector<std::uint64_t> vertexBits;
   std::vector<std::uint64_t> verticesBefore;
-  LocalMesh local;
+  Mesh local;
 };
 
 } // namespace puml

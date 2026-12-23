@@ -255,21 +255,21 @@ SimModSuite::SimModSuite(const SimModSuiteOptions& options) {
                                             meshSize.has_value() ? &*meshSize : nullptr);
   });
 
-  pParMesh mesh = during("creating the mesh", [&] { return PM_new(0, model, PMU_size()); });
-  suite->mesh = mesh;
+  pParMesh parallelMesh = during("creating the mesh", [&] { return PM_new(0, model, PMU_size()); });
+  suite->mesh = parallelMesh;
   {
     const simmodsuite::Progress progress;
     during("meshing the surfaces", [&] {
-      meshSurface(cases.meshing, mesh, attributes, progress.get());
-      PM_setTotalNumParts(mesh, PMU_size());
+      meshSurface(cases.meshing, parallelMesh, attributes, progress.get());
+      PM_setTotalNumParts(parallelMesh, PMU_size());
     });
     during("meshing the volume", [&] {
-      meshVolume(cases.meshing, mesh, attributes, options.enforceSize, progress.get());
+      meshVolume(cases.meshing, parallelMesh, attributes, options.enforceSize, progress.get());
     });
   }
 
   if (options.analyseAspectRatio) {
-    during("analysing the aspect ratios", [&] { analyseAspectRatios(mesh); });
+    during("analysing the aspect ratios", [&] { analyseAspectRatios(parallelMesh); });
   }
 
   during("reading the mesh", [&] {
@@ -278,7 +278,7 @@ SimModSuite::SimModSuite(const SimModSuiteOptions& options) {
       AttCase_unassociate(cases.meshing);
     }
     AttCase_associate(cases.analysis, nullptr);
-    take(simmodsuite::extractMesh(model, mesh));
+    mesh = simmodsuite::extractMesh(model, parallelMesh);
     AttCase_unassociate(cases.analysis);
 
     MS_deleteMeshCase(cases.meshing);

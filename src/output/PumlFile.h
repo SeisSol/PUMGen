@@ -12,7 +12,7 @@
 
 #include "BoundaryFormat.h"
 #include "Hdf5.h"
-#include "input/MeshData.h"
+#include "mesh/Mesh.h"
 #include "mesh/MeshSummary.h"
 
 namespace puml {
@@ -45,7 +45,7 @@ struct PumlFileLayout {
 /**
  * Writes the mesh in the format PUML and SeisSol read. Collective.
  */
-PumlFileLayout writePumlFile(const MeshData& mesh, const MeshSummary& summary,
+PumlFileLayout writePumlFile(const Mesh& mesh, const MeshSummary& summary,
                              const PumlFileOptions& options, MPI_Comm comm);
 
 } // namespace puml

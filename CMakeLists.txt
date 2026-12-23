@@ -79,7 +79,10 @@ set(HDF5_PREFER_PARALLEL True)
 
 if (NETCDF)
   find_package(NetCDF REQUIRED)
-  target_sources(pumgen-core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/input/NetCDFPartition.cpp)
+  target_sources(pumgen-core PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/input/NetCDFMesh.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/input/NetCDFPartition.cpp
+  )
   target_include_directories(pumgen-core PUBLIC ${NetCDF_INCLUDE_DIRS})
   target_link_libraries(pumgen-core PUBLIC ${NetCDF_LIBRARY})
   target_compile_definitions(pumgen-core PUBLIC USE_NETCDF)

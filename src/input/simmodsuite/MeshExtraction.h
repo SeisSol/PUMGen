@@ -6,7 +6,7 @@
 #define PUMGEN_SRC_INPUT_SIMMODSUITE_MESHEXTRACTION_H_
 
 #include "Api.h"
-#include "input/MeshData.h"
+#include "mesh/Mesh.h"
 
 namespace simmodsuite {
 
@@ -15,7 +15,7 @@ namespace simmodsuite {
  * case which is associated with the model. If edges of the mesh have a node besides their vertices,
  * the cells at these edges are of order 2.
  */
-LocalMesh extractMesh(pGModel model, pParMesh mesh);
+puml::Mesh extractMesh(pGModel model, pParMesh mesh);
 
 } // namespace simmodsuite
 
