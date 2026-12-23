@@ -79,7 +79,8 @@ void writeGeo(const std::string& fileName, const std::string& settingsFile,
       << "// the cuboid's group, and their minimum as background field. The grid files are\n"
       << "// expected next to this file. Recommended options:\n"
       << "// Mesh.MeshSizeExtendFromBoundary = 0; Mesh.MeshSizeFromPoints = 0;\n"
-      << "// Mesh.MeshSizeFromCurvature = 0;\n";
+      << "// Mesh.MeshSizeFromCurvature = 0;\n"
+      << "// Mesh.Algorithm = 5; as the default one misses sizes in the middle of a surface\n";
   std::string restricted;
   for (std::size_t c = 0; c < gridFiles.size(); ++c) {
     const int grid = firstField + 2 * static_cast<int>(c);
