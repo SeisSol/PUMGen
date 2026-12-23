@@ -43,6 +43,7 @@ endif()
 add_library(pumgen-core STATIC
   ${CMAKE_CURRENT_SOURCE_DIR}/src/meshreader/GambitReader.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/mesh/CellType.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/mesh/QuadraticCell.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/meshreader/GMSHBuilder.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/meshreader/GMSHParser.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/meshreader/GMSH2Parser.cpp
