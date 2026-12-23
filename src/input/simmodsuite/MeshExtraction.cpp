@@ -211,21 +211,17 @@ class Extraction {
     return hasNodes;
   }
 
-  /**
-   * The group of a cell is the place of its region among those of the model, from 0 on.
-   */
   void extractGroups() {
     result.groups.resize(result.cellTypes.size());
+    const auto modelRegions = regionsOf(model);
     forEachPart(mesh, [&](pMesh part) {
-      int group = 0;
-      forEachModelRegion(model, [&](pGRegion modelRegion) {
-        forEachRegion(M_classifiedRegionIter(part, modelRegion), [&](pRegion region) {
+      for (std::size_t group = 0; group < modelRegions.size(); ++group) {
+        forEachRegion(M_classifiedRegionIter(part, modelRegions[group]), [&](pRegion region) {
           if (isOwned(region)) {
-            result.groups[EN_id((pEntity)region)] = group;
+            result.groups[EN_id((pEntity)region)] = static_cast<int>(group);
           }
         });
-        ++group;
-      });
+      }
     });
   }
 

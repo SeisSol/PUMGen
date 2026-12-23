@@ -16,12 +16,12 @@ std::optional<int> EasiMeshSize::findGroup(std::array<double, 3> point) const {
   // GR_containsPoint can be expensive for large geometry,
   // therefore we bypass it the simple case of one region
   if (regions.size() == 1) {
-    return 1;
+    return FirstGroup;
   }
   for (std::size_t i = 0; i < regions.size(); ++i) {
     // Note: Does not work on discrete regions!
     if (GR_containsPoint(regions[i], point.data()) > 0) {
-      return static_cast<int>(i) + 1;
+      return FirstGroup + static_cast<int>(i);
     }
   }
   return std::nullopt;

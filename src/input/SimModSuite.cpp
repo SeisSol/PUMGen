@@ -141,10 +141,18 @@ pGModel loadModel(const SimModSuiteOptions& options) {
   return model;
 }
 
-std::vector<pGRegion> regionsOf(pGModel model) {
-  std::vector<pGRegion> regions;
-  simmodsuite::forEachModelRegion(model, [&](pGRegion region) { regions.push_back(region); });
-  return regions;
+/**
+ * Prints the numbers of the groups, which depend on the order of the regions in the model.
+ *
+ * @param firstGroup The number of the first region
+ */
+void describeGroups(const char* where, const std::vector<pGRegion>& regions, int firstGroup) {
+  std::ostringstream groups;
+  for (std::size_t i = 0; i < regions.size(); ++i) {
+    groups << (i > 0 ? ", " : "") << firstGroup + static_cast<int>(i) << " (region "
+           << GEN_tag(regions[i]) << ")";
+  }
+  logInfo() << where << groups.str().c_str();
 }
 
 void meshSurface(pACase meshCase, pParMesh mesh, const std::optional<Attributes>& attributes,
@@ -241,6 +249,9 @@ SimModSuite::SimModSuite(const SimModSuiteOptions& options) {
   suite = std::make_unique<Suite>(options);
   pGModel model = loadModel(options);
 
+  const auto regions = simmodsuite::regionsOf(model);
+  describeGroups("Groups in the mesh:", regions, 0);
+
   // the meshers call it
   std::optional<EasiMeshSize> meshSize;
   const auto cases = during("setting up the cases", [&] {
@@ -249,7 +260,8 @@ SimModSuite::SimModSuite(const SimModSuiteOptions& options) {
     }
     const auto& refinement = attributes->mesh.velocityAwareRefinement;
     if (refinement.isVelocityAwareRefinementOn()) {
-      meshSize.emplace(refinement, regionsOf(model));
+      describeGroups("Groups in the easi file:", regions, EasiMeshSize::FirstGroup);
+      meshSize.emplace(refinement, regions);
     }
     return simmodsuite::casesFromAttributes(model, attributes->mesh, attributes->boundaries,
                                             meshSize.has_value() ? &*meshSize : nullptr);

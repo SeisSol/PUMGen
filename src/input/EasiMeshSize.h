@@ -16,8 +16,12 @@
  */
 class EasiMeshSize {
   public:
+  /** The group of the first region in the easi file; in the mesh, it is 0 */
+  static constexpr int FirstGroup = 1;
+
   /**
-   * The group of a region in the easi file is its place among the given regions, from 1 on.
+   * The group of a region in the easi file is its place among the given regions, from FirstGroup
+   * on.
    */
   EasiMeshSize(const VelocityAwareRefinementSettings& refinementSettings,
                std::vector<pGRegion> regions);

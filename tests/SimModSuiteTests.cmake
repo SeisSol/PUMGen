@@ -137,7 +137,9 @@ pumgen_add_simmodsuite_test(
 configure_file(fixtures/ball-velocity.xml.in ${CMAKE_CURRENT_BINARY_DIR}/ball-velocity.xml @ONLY)
 pumgen_add_simmodsuite_test(
   xml-velocity RANKS 1 INPUT ball.smd ARGS --xml=${CMAKE_CURRENT_BINARY_DIR}/ball-velocity.xml
-  EXPECT_TEXTS "MS_setMeshSize model 257 0 setCustomMeshSize" "size 1 0 0 is 1.79769e+308"
+  EXPECT_TEXTS "Groups in the mesh: 0 (region 1), 1 (region 2)"
+               "Groups in the easi file: 1 (region 1), 2 (region 2)"
+               "MS_setMeshSize model 257 0 setCustomMeshSize" "size 1 0 0 is 1.79769e+308"
                "size 0 0 1 is 0.125" "size 0 0 -1 is 0.25")
 # the group 0, which is given for the whole refinement region
 file(READ ${CMAKE_CURRENT_BINARY_DIR}/ball-velocity.xml settings)

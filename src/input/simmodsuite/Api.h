@@ -17,6 +17,7 @@
 
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <MeshSim.h>
 #include <SimDiscrete.h>
@@ -134,12 +135,18 @@ template <typename Item, typename Function> void forEachItem(pPList list, Functi
   PList_delete(list);
 }
 
-template <typename Function> void forEachModelRegion(pGModel model, Function&& function) {
+/**
+ * The regions of a model in the order of their groups: the group of a cell is the place of its
+ * region among them, from 0 on.
+ */
+inline std::vector<pGRegion> regionsOf(pGModel model) {
+  std::vector<pGRegion> regions;
   GRIter iterator = GM_regionIter(model);
   while (pGRegion region = GRIter_next(iterator)) {
-    function(region);
+    regions.push_back(region);
   }
   GRIter_delete(iterator);
+  return regions;
 }
 
 template <typename Function> void forEachModelFace(pGModel model, Function&& function) {
