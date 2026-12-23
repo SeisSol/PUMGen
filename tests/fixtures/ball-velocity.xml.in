@@ -1,0 +1,13 @@
+<!--
+    SPDX-FileCopyrightText: 2026 SeisSol Group
+
+    SPDX-License-Identifier: BSD-3-Clause
+-->
+
+<!-- for x < 0.4, mesh sizes 0.125 in the upper half of the ball (group 1) and 0.25 below (group 2) -->
+<freeSurface>1</freeSurface>
+<VelocityAwareMeshing easiFile="@PUMGEN_TEST_FIXTURES@/velocity-material.yaml"
+                      elementsPerWaveLength="2">
+    <VelocityRefinementCuboid frequency="4" centerX="-1" centerY="0" centerZ="0"
+                              halfSizeX="1.4" halfSizeY="2" halfSizeZ="2"/>
+</VelocityAwareMeshing>

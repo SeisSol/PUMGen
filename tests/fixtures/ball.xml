@@ -1,0 +1,11 @@
+<!--
+    SPDX-FileCopyrightText: 2026 SeisSol Group
+
+    SPDX-License-Identifier: BSD-3-Clause
+-->
+
+<!-- the boundary conditions of the case in ball.smd, with elements of order 2 -->
+<freeSurface>1</freeSurface>
+<dynamicRupture>3</dynamicRupture>
+<boundaryCondition tag="5">2</boundaryCondition>
+<elementOrder value="2"/>

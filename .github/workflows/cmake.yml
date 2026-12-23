@@ -37,6 +37,23 @@ jobs:
             cxx: g++
             build_type: Release
             easi: true
+          # models of SimModeler, with a stand-in for SimModSuite, as the library itself needs a
+          # license: a new version with licenses of the license manager RLM, and an old one without
+          - name: gcc-debug-sanitizers-simmodsuite
+            cc: gcc
+            cxx: g++
+            build_type: Debug
+            sanitizers: address,undefined
+            easi: true
+            simmodsuite: 2026.0-000000
+            rlm: ON
+          - name: clang-release-simmodsuite-17
+            cc: clang
+            cxx: clang++
+            build_type: Release
+            easi: true
+            simmodsuite: 17.0-220511
+            rlm: OFF
 
     steps:
       - uses: actions/checkout@v5
@@ -60,6 +77,14 @@ jobs:
           cmake --build ${{ runner.temp }}/easi/build
           cmake --install ${{ runner.temp }}/easi/build
 
+      - name: Install the stand-in for SimModSuite
+        if: matrix.simmodsuite
+        run: |
+          cmake -S tests/simmodsuite -B ${{ runner.temp }}/simmodsuite -G Ninja \
+            -DCMAKE_INSTALL_PREFIX=${{ runner.temp }}/opt \
+            -DSIM_VERSION=${{ matrix.simmodsuite }} -DRLM=${{ matrix.rlm }}
+          cmake --build ${{ runner.temp }}/simmodsuite --target install
+
       - name: Configure PUMGen
         env:
           CC: ${{ matrix.cc }}
@@ -70,6 +95,9 @@ jobs:
           -DSANITIZERS=${{ matrix.sanitizers }}
           -DCMAKE_CXX_FLAGS=${{ matrix.sanitizers && '-fno-sanitize-recover=undefined' || '' }}
           -DEASI=${{ matrix.easi && 'ON' || 'OFF' }}
+          -DSIMMETRIX=${{ matrix.simmodsuite && 'ON' || 'OFF' }}
+          -DSIMMETRIX_ROOT=${{ runner.temp }}/opt/${{ matrix.simmodsuite }}
+          -DSIM_MPI=standin
           -DCMAKE_PREFIX_PATH=${{ runner.temp }}/opt
           -DMPIEXEC_PREFLAGS=--oversubscribe
 

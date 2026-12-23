@@ -16,6 +16,8 @@
 #   H5DIFF        h5diff executable, required together with REFERENCE
 #   EXPECT_ERROR  (optional) pumgen has to fail with a message matching this regular expression
 #   EXPECT_OUTPUT (optional) the output of a successful run has to match this regular expression
+#   EXPECT_TEXTS  (optional) texts the output of a successful run has to contain in this order, with
+#                 '|' between them
 #   EXPECT_XDMF   (optional) the XDMF file next to the output has to match this regular expression
 
 string(REPLACE "|" ";" command "${COMMAND}")
@@ -45,6 +47,20 @@ endif()
 
 if(DEFINED EXPECT_OUTPUT AND NOT log MATCHES "${EXPECT_OUTPUT}")
   message(FATAL_ERROR "The output does not match \"${EXPECT_OUTPUT}\"")
+endif()
+
+if(DEFINED EXPECT_TEXTS)
+  string(REPLACE "|" ";" texts "${EXPECT_TEXTS}")
+  set(rest "${log}")
+  foreach(text IN LISTS texts)
+    string(FIND "${rest}" "${text}" position)
+    if(position EQUAL -1)
+      message(FATAL_ERROR "The output does not contain \"${text}\" where it is expected")
+    endif()
+    string(LENGTH "${text}" length)
+    math(EXPR position "${position} + ${length}")
+    string(SUBSTRING "${rest}" ${position} -1 rest)
+  endforeach()
 endif()
 
 if(DEFINED EXPECT_XDMF)

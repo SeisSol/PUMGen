@@ -13,11 +13,13 @@ file(MAKE_DIRECTORY ${PUMGEN_TEST_OUTPUT})
 
 # pumgen_add_test(<name> RANKS <n> SOURCE <source> INPUT <fixture>
 #                 [REFERENCE <fixture> [TOLERANCE <tolerance>] [IDENTIFY] [HIGHORDER] [MIXED] [VTKHDF]]
-#                 [EXPECT_OUTPUT <regex>] [EXPECT_ERROR <regex>]
-#                 [OUTPUT <file>] [EXPECT_XDMF <regex>] [ARGS <argument>...])
+#                 [EXPECT_OUTPUT <regex>] [EXPECT_ERROR <regex>] [EXPECT_TEXTS <text>...]
+#                 [OUTPUT <file>] [EXPECT_XDMF <regex>] [ARGS <argument>...]
+#                 [ENVIRONMENT <variable>=<value>...])
 function(pumgen_add_test name)
   cmake_parse_arguments(PARSE_ARGV 1 TEST "IDENTIFY;HIGHORDER;MIXED;VTKHDF"
-                        "RANKS;SOURCE;INPUT;OUTPUT;REFERENCE;TOLERANCE;EXPECT_OUTPUT;EXPECT_ERROR;EXPECT_XDMF" "ARGS")
+                        "RANKS;SOURCE;INPUT;OUTPUT;REFERENCE;TOLERANCE;EXPECT_OUTPUT;EXPECT_ERROR;EXPECT_XDMF"
+                        "ARGS;EXPECT_TEXTS;ENVIRONMENT")
   set(output ${PUMGEN_TEST_OUTPUT}/${name}.puml.h5)
   if(DEFINED TEST_OUTPUT)
     set(output ${TEST_OUTPUT})
@@ -46,6 +48,10 @@ function(pumgen_add_test name)
   if(DEFINED TEST_EXPECT_OUTPUT)
     list(APPEND script_args "-DEXPECT_OUTPUT=${TEST_EXPECT_OUTPUT}")
   endif()
+  if(DEFINED TEST_EXPECT_TEXTS)
+    string(REPLACE ";" "|" texts "${TEST_EXPECT_TEXTS}")
+    list(APPEND script_args "-DEXPECT_TEXTS=${texts}")
+  endif()
   if(DEFINED TEST_EXPECT_XDMF)
     list(APPEND script_args "-DEXPECT_XDMF=${TEST_EXPECT_XDMF}")
   endif()
@@ -73,9 +79,9 @@ function(pumgen_add_test name)
 
   add_test(NAME pumgen.${name} COMMAND ${CMAKE_COMMAND} ${script_args} -P
                                        ${CMAKE_CURRENT_SOURCE_DIR}/RunPumgenTest.cmake)
-  set_tests_properties(
-    pumgen.${name} PROPERTIES PROCESSORS ${TEST_RANKS} TIMEOUT 120 ENVIRONMENT
-                              "ASAN_OPTIONS=detect_leaks=0")
+  set(environment "ASAN_OPTIONS=detect_leaks=0" ${TEST_ENVIRONMENT})
+  set_tests_properties(pumgen.${name} PROPERTIES PROCESSORS ${TEST_RANKS} TIMEOUT 120 ENVIRONMENT
+                                                 "${environment}")
 endfunction()
 
 # the GMSH parsers with a tiny read buffer
@@ -299,7 +305,8 @@ if(EASI)
              COMMAND ${CMAKE_COMMAND} -DCOMMAND=${command} -DPREFIX=${prefix}
                      -DEXPECTED=${PUMGEN_TEST_FIXTURES}/velocity-sizefield -DGRIDS=2 -P
                      ${CMAKE_CURRENT_SOURCE_DIR}/RunSizefieldTest.cmake)
-    set_tests_properties(sizefield.np${ranks} PROPERTIES PROCESSORS ${ranks} TIMEOUT 120)
+    set_tests_properties(sizefield.np${ranks} PROPERTIES PROCESSORS ${ranks} TIMEOUT 120 ENVIRONMENT
+                                                         "ASAN_OPTIONS=detect_leaks=0")
   endforeach()
 endif()
 if(NOT EASI)
@@ -349,6 +356,11 @@ pumgen_add_test(msh4.coarse.vtkhdf.np2 RANKS 2 SOURCE msh4 INPUT coarse-v41.msh
                 REFERENCE coarse-vtkhdf.puml.h5 VTKHDF ARGS --vtkhdf)
 pumgen_add_test(msh4.coarse.vtkhdf.compact.np3 RANKS 3 SOURCE msh4 INPUT coarse-v41.msh
                 REFERENCE coarse-vtkhdf.puml.h5 VTKHDF ARGS --vtkhdf --compactify-datatypes)
+
+# the models of SimModeler
+if(SIMMETRIX AND EXISTS "${SIMMETRIX_INCLUDE_DIR}/SimStandIn.h")
+  include(SimModSuiteTests.cmake)
+endif()
 
 # PUML reads converted meshes, if a checkout of PUML2 is given which reads meshes of several kinds
 # of cells and walks down from them

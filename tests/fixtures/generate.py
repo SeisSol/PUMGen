@@ -744,6 +744,245 @@ def generate_mixed_high_order():
         out.create_dataset("order", data=np.array([order for _, order in kinds], dtype="u1"))
 
 
+SERENDIPITY_TYPES = {"tet": 11, "hex": 17, "wedge": 18, "pyramid": 19}
+
+
+def local_nodes(element_type):
+    _, _, _, _, coordinates, _ = gmsh.model.mesh.getElementProperties(element_type)
+    return np.array(coordinates).reshape(-1, 3)
+
+
+def cell_edges(kind):
+    """The vertices of the edges of a cell of one kind, in the order gmsh gives their nodes."""
+    nodes = local_nodes(SERENDIPITY_TYPES[kind])
+    count = VERTEX_COUNTS[kind]
+    pairs = list(itertools.combinations(range(count), 2))
+    return [next(p for p in pairs if np.allclose(nodes[list(p)].mean(axis=0), node)) for node in nodes[count:]]
+
+
+def complete_nodes(kind, nodes):
+    """The nodes of a complete cell of order 2 but its vertices, which has the geometry of the cell
+    with the given nodes: its vertices, and one node on every edge."""
+    local = local_nodes(QUADRATIC_TYPES[kind])
+    _, functions, _ = gmsh.model.mesh.getBasisFunctions(SERENDIPITY_TYPES[kind], local.reshape(-1), "Lagrange")
+    values = np.array(functions).reshape(len(local), len(nodes))
+    return (values @ np.array(nodes))[VERTEX_COUNTS[kind] :]
+
+
+class StandInModel:
+    """A model for the stand-in of SimModSuite (tests/simmodsuite), which holds its mesh already.
+
+    points: the coordinates of the vertices
+    middles: the nodes in the middle of the edges which are not straight, by their sorted vertices
+    cells: as (kind, vertices, region), in the order of gmsh
+    facets: the triangles and quadrilaterals on the faces of the model, as (face, vertices)
+    regions: the boxes around the regions, by their tags in the order of the model
+    conditions: the name and the number of the boundary condition of every face, or None
+    corners, edges: how many vertices and edges the model has, whose tags count from 1
+    """
+
+    def __init__(self, points, middles, cells, facets, regions, conditions, corners=0, edges=0):
+        # short numbers, which the file holds exactly
+        self.points = np.round(points, 9) + 0.0
+        self.middles = {edge: np.round(node, 9) + 0.0 for edge, node in middles.items()}
+        self.cells = cells
+        self.facets = facets
+        self.regions = regions
+        self.conditions = conditions
+        self.corners = corners
+        self.edges = edges
+
+    def write(self, path, meshing):
+        """meshing: the order of the elements in every case for the mesh, and the regions which get it"""
+
+        def join(*values):
+            return " ".join(repr(float(v)) if isinstance(v, float) else str(v) for v in values)
+
+        with open(path, "w") as out:
+            out.write("SimModSuite stand-in model\n")
+            for corner in range(1, self.corners + 1):
+                out.write(join("vertex", corner) + "\n")
+            for edge in range(1, self.edges + 1):
+                out.write(join("edge", edge) + "\n")
+            for face in self.conditions:
+                out.write(join("face", face) + "\n")
+            for tag, (lower, upper) in self.regions.items():
+                out.write(join("region", tag, *lower, *upper) + "\n")
+            for name, (order, regions) in meshing.items():
+                out.write(join("meshing", name, order, *regions) + "\n")
+            out.write("analysis analysis\n")
+            for face, condition in self.conditions.items():
+                if condition:
+                    out.write(join("boundary", condition[0], face) + "\n")
+            for point in self.points:
+                out.write(join("node", *point) + "\n")
+            for edge, node in self.middles.items():
+                out.write(join("curve", *edge, *node) + "\n")
+            for _, vertices, region in self.cells:
+                out.write(join("cell", region, *vertices) + "\n")
+            for face, vertices in self.facets:
+                out.write(join("facet", face, *vertices) + "\n")
+
+    def write_reference(self, path, order_regions):
+        """The mesh whose elements are of order 2 in the given regions."""
+        # PUMGen sorts the vertices by their coordinates without the last four bits
+        rounded = (self.points.view("u8") & np.uint64(0xFFFFFFFFFFFFFFF0)).view("f8")
+        order = np.lexsort(rounded.T[::-1])
+        number = np.argsort(order)
+        condition_of = {frozenset(v): self.conditions[face][1] for face, v in self.facets if self.conditions[face]}
+        group_of = {tag: i for i, tag in enumerate(self.regions)}
+        mixed = len({kind for kind, _, _ in self.cells}) > 1
+
+        # a cell is of order 2 if one of its edges is, e.g. next to a region of order 2
+        edges = {kind: cell_edges(kind) for kind in VERTEX_COUNTS}
+        quadratic = {
+            frozenset((vertices[a], vertices[b]))
+            for kind, vertices, region in self.cells
+            if region in order_regions
+            for a, b in edges[kind]
+        }
+        high_order = []
+        for kind, vertices, _ in self.cells:
+            nodes = [self.points[v] for v in vertices]
+            pairs = [(vertices[a], vertices[b]) for a, b in edges[kind]]
+            for pair in pairs:
+                straight = (self.points[pair[0]] + self.points[pair[1]]) / 2
+                is_quadratic = frozenset(pair) in quadratic
+                nodes.append(self.middles.get(tuple(sorted(pair)), straight) if is_quadratic else straight)
+            is_quadratic = any(frozenset(pair) in quadratic for pair in pairs)
+            high_order.append(complete_nodes(kind, nodes).reshape(-1) if is_quadratic else np.empty(0))
+
+        faces = np.zeros((len(self.cells), 6), dtype="<i4")
+        for c, (kind, vertices, _) in enumerate(self.cells):
+            for f, face in enumerate(FACES[kind]):
+                faces[c, f] = condition_of.get(frozenset(vertices[v] for v in face), 0)
+        connect = [number[v] for _, vertices, _ in self.cells for v in vertices]
+        with h5py.File(path, "w") as out:
+            if mixed:
+                out.create_dataset("connect", data=np.array(connect, dtype="<u8"))
+                offsets = np.cumsum([0] + [len(vertices) for _, vertices, _ in self.cells])
+                out.create_dataset("connect_offsets", data=offsets.astype("<u8"))
+                types = [VTK_TYPES[kind] for kind, _, _ in self.cells]
+                out.create_dataset("cell_type", data=np.array(types, dtype="u1"))
+                out.create_dataset("boundary", data=faces)
+            else:
+                out.create_dataset("connect", data=np.array(connect, dtype="<u8").reshape(-1, 4))
+                packed = sum(faces[:, f].astype("i4") << (8 * f) for f in range(4))
+                out.create_dataset("boundary", data=packed.astype("<i4"))
+            out.create_dataset("geometry", data=self.points[order].astype("<f8"))
+            out.create_dataset("group", data=np.array([group_of[region] for _, _, region in self.cells], dtype="<i4"))
+            out.create_dataset("geometry_ho", data=np.concatenate(high_order).astype("<f8"))
+            out["geometry_ho"].attrs.create("node-ordering", "gmsh", dtype=h5py.string_dtype("ascii"))
+            offsets = np.cumsum([0] + [len(nodes) for nodes in high_order])
+            out.create_dataset("geometry_ho_offsets", data=offsets.astype("<u8"))
+            out.create_dataset("order", data=np.array([2 if len(nodes) else 1 for nodes in high_order], dtype="u1"))
+
+
+def generate_tetrahedron():
+    """A single cell with one curved edge."""
+    model = StandInModel(
+        np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float),
+        {(1, 2): np.array([0.6, 0.6, 0])},
+        [("tet", [0, 1, 2, 3], 1)],
+        [(1, (0, 1, 2)), (2, (0, 1, 3)), (3, (0, 2, 3)), (4, (1, 2, 3))],
+        {1: ((0, 0, 0), (1, 1, 1))},
+        {1: ("absorbing", 5), 2: None, 3: None, 4: ("freeSurface", 1)},
+        corners=4,
+        edges=6,
+    )
+    model.write("tetrahedron.smd", {"mesh": (1, []), "quadratic": (2, [])})
+    model.write_reference("tetrahedron.puml.h5", [1])
+
+
+def generate_ball():
+    """A ball with a fault at z = 0: tetrahedra whose edges follow the sphere."""
+    gmsh.clear()
+    gmsh.model.add("ball")
+    ball = gmsh.model.occ.addSphere(0, 0, 0, 1)
+    disk = gmsh.model.occ.addDisk(0, 0, 0, 1, 1)
+    gmsh.model.occ.fragment([(3, ball)], [(2, disk)])
+    gmsh.model.occ.synchronize()
+    gmsh.option.setNumber("Mesh.MeshSizeMin", 0.7)
+    gmsh.option.setNumber("Mesh.MeshSizeMax", 0.7)
+    gmsh.model.mesh.generate(3)
+    gmsh.model.mesh.setOrder(2)
+
+    def is_upper(dim, tag):
+        return gmsh.model.occ.getCenterOfMass(dim, tag)[2] > 0
+
+    def elements_of(dim, element_type):
+        for _, tag in gmsh.model.getEntities(dim):
+            _, nodes = gmsh.model.mesh.getElementsByType(element_type, tag)
+            for element in nodes.reshape(-1, {9: 6, 11: 10}[element_type]):
+                yield tag, [int(n) for n in element]
+
+    cells = [("tet", nodes, 1 if is_upper(3, tag) else 2) for tag, nodes in elements_of(3, 11)]
+    facets = []
+    for tag, nodes in elements_of(2, 9):
+        height = gmsh.model.occ.getCenterOfMass(2, tag)[2]
+        facets.append((3 if abs(height) < TOL else 1 if height > 0 else 2, nodes[:3]))
+
+    tags, coordinates, _ = gmsh.model.mesh.getNodes()
+    position = dict(zip((int(t) for t in tags), coordinates.reshape(-1, 3)))
+    vertices = sorted({n for _, nodes, _ in cells for n in nodes[:4]})
+    index = {tag: i for i, tag in enumerate(vertices)}
+    middles = {}
+    for kind, nodes, _ in cells:
+        for (a, b), node in zip(cell_edges(kind), nodes[4:]):
+            straight = (position[nodes[a]] + position[nodes[b]]) / 2
+            if not np.allclose(position[node], straight, atol=1e-9):
+                middles[tuple(sorted((index[nodes[a]], index[nodes[b]])))] = position[node]
+    model = StandInModel(
+        np.array([position[tag] for tag in vertices]),
+        dict(sorted(middles.items())),
+        [(kind, [index[n] for n in nodes[:4]], region) for kind, nodes, region in cells],
+        [(face, [index[n] for n in nodes]) for face, nodes in facets],
+        {1: ((-1, -1, 0), (1, 1, 1)), 2: ((-1, -1, -1), (1, 1, 0))},
+        {1: ("freeSurface", 1), 2: ("absorbing", 5), 3: ("dynamicRupture", 3)},
+    )
+    model.write("ball.smd", {"mesh": (1, []), "quadratic": (2, [])})
+    model.write_reference("ball.puml.h5", [1, 2])
+
+
+def generate_arc():
+    """The mesh of all four kinds of cells, bent such that its edges are curved."""
+
+    def bend(point):
+        x, y, z = point
+        radius = 2 + z + 0.2 * y * (1 - y)
+        return [radius * np.sin(x / 2), y + 0.2 * z * (1 - z), radius * np.cos(x / 2)]
+
+    points, cells = mixed_cells()
+    middles = {}
+    for kind, nodes, _ in cells:
+        for a, b in cell_edges(kind):
+            a, b = sorted((nodes[a], nodes[b]))
+            middles[(a, b)] = bend((np.array(points[a]) + np.array(points[b])) / 2)
+
+    # tags with gaps, as those of a model which has been edited
+    regions = {1: 2, 2: 5, 3: 6, 4: 8}
+    faces = {1: 4, 3: 7, 5: 9}
+    conditions = {4: ("freeSurface", 1), 7: ("BC000000065", 65), 9: ("absorbing", 5), 10: None}
+    boundary = boundary_faces(cells)
+    facets = [(faces[bc_of(face, points)], face) for face in sorted(boundary)]
+    # the face between the hexahedron and the pyramids has no boundary condition
+    hexahedron = {tuple(sorted(cells[0][1][v] for v in face)) for face in FACES["hex"]}
+    facets.extend((10, face) for face in sorted(hexahedron - boundary))
+    # the stand-in needs the boxes for velocity-aware meshing only
+    box = ((-4, -4, -4), (4, 4, 4))
+    model = StandInModel(
+        np.array([bend(point) for point in points]),
+        dict(sorted(middles.items())),
+        [(kind, nodes, regions[group]) for kind, nodes, group in cells],
+        facets,
+        {tag: box for tag in regions.values()},
+        conditions,
+    )
+    model.write("arc.smd", {"mesh": (1, []), "quadratic": (2, []), "partly": (2, [2])})
+    model.write_reference("arc.puml.h5", [2, 5, 6, 8])
+    model.write_reference("arc-partly.puml.h5", [2])
+
+
 def write_vtkhdf_reference(path, linear_reference):
     """Reference of the VTKHDF view of a mesh of tetrahedra: its datasets and the view's cells."""
     with h5py.File(linear_reference, "r") as linear, h5py.File(path, "w") as out:
@@ -768,6 +1007,9 @@ def main():
     generate_tiny()
     generate_mixed()
     generate_mixed_high_order()
+    generate_tetrahedron()
+    generate_ball()
+    generate_arc()
     gmsh.finalize()
 
 
