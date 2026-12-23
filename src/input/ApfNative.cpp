@@ -16,8 +16,10 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
+#include <vector>
 
+#include "helper/Exchange.h"
+#include "mesh/Identification.h"
 #include "utils/logger.h"
 
 namespace puml {
@@ -68,6 +70,39 @@ apf::MeshTag* findTag(apf::Mesh2* mesh, const char* name) {
   return tag;
 }
 
+/**
+ * The vertices which are the same ones in a periodic mesh, by their numbers. A rank knows the
+ * periodic copies of its vertices, which other ranks may have, only by what identifies them there.
+ * Collective.
+ */
+std::vector<VertexPair> periodicVertices(apf::Mesh* mesh, apf::GlobalNumbering* vertexNumbers,
+                                         MPI_Comm comm) {
+  struct Match {
+    apf::MeshEntity* copy;
+    std::uint64_t vertex;
+  };
+  const auto numberOf = [&](apf::MeshEntity* vertex) {
+    return static_cast<std::uint64_t>(apf::getNumber(vertexNumbers, vertex, 0));
+  };
+  int size = 1;
+  MPI_Comm_size(comm, &size);
+  std::vector<std::vector<Match>> outgoing(size);
+  iterate(mesh, 0, [&](std::size_t /*unused*/, apf::MeshEntity* vertex) {
+    apf::Matches matches;
+    mesh->getMatches(vertex, matches);
+    for (std::size_t i = 0; i < matches.getSize(); ++i) {
+      outgoing[matches[i].peer].push_back({matches[i].entity, numberOf(vertex)});
+    }
+  });
+  std::vector<VertexPair> pairs;
+  for (const auto& received : exchangeByRank(outgoing, comm)) {
+    for (const auto& [copy, vertex] : received) {
+      pairs.push_back({numberOf(copy), vertex});
+    }
+  }
+  return pairs;
+}
+
 } // namespace
 
 Mesh readApf(const std::string& file) {
@@ -84,10 +119,16 @@ Mesh readApf(const std::string& file) {
     logWarning() << "Fixed misaligned matches";
   }
   source->verify();
-  apf::GlobalNumbering* vertexNumbers = apf::makeGlobal(apf::numberOwnedNodes(source, "vertices"));
-  apf::synchronize(vertexNumbers);
 
-  auto mesh = tetrahedra(apf::countOwned(source, 3), apf::countOwned(source, 0));
+  // the periodic copies of a vertex are vertices of their own here; by default, PUMI would number
+  // them as a single one
+  apf::NormalSharing sharing(source);
+  apf::GlobalNumbering* vertexNumbers =
+      apf::makeGlobal(apf::numberOwnedNodes(source, "vertices", nullptr, &sharing));
+  apf::synchronize(vertexNumbers, &sharing);
+
+  auto mesh =
+      tetrahedra(apf::countOwned(source, 3, &sharing), apf::countOwned(source, 0, &sharing));
 
   iterate(source, 3, [&](std::size_t cell, apf::MeshEntity* element) {
     if (source->getType(element) != apf::Mesh::TET) {
@@ -100,17 +141,21 @@ Mesh readApf(const std::string& file) {
     }
   });
 
-  std::unique_ptr<apf::Sharing> sharing(apf::getSharing(source));
   std::size_t ownedVertices = 0;
   iterate(source, 0, [&](std::size_t /*unused*/, apf::MeshEntity* vertex) {
-    if (sharing->isOwned(vertex)) {
+    if (sharing.isOwned(vertex)) {
       apf::Vector3 point;
       source->getPoint(vertex, 0, point);
       point.toArray(&mesh.geometry[ownedVertices * 3]);
       ++ownedVertices;
     }
   });
-  sharing.reset();
+
+  if (source->hasMatching()) {
+    logInfo() << "Identifying the vertices of the periodic boundaries";
+    mesh.identify = identifyVertices(periodicVertices(source, vertexNumbers, MPI_COMM_WORLD),
+                                     mesh.vertexCount(), MPI_COMM_WORLD);
+  }
 
   if (auto* tag = findTag(source, "group")) {
     iterate(source, 3, [&](std::size_t cell, apf::MeshEntity* element) {

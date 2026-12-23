@@ -1175,7 +1175,7 @@ def generate_netcdf():
 
 def periodic_box(shape, directions, parts):
     """A box of cubes which is periodic in some directions, with a free surface on top and an
-    absorbing boundary elsewhere, in the netCDF format.
+    absorbing boundary elsewhere.
 
     parts: the partition of a cell, by its centre
     """
@@ -1229,6 +1229,121 @@ def generate_netcdf_periodic():
     small.write("tiny-badvertex.nc", change=bad_vertex)
 
 
+class ApfPart:
+    """The entities of a part of a mesh for PUMI: vertices, edges, triangles and tetrahedra, each
+    given by its vertices, which are sorted but for the tetrahedra."""
+
+    def __init__(self, cells):
+        self.members = [sorted({e for cell in cells for e in entities_of(cell, d)}) for d in range(3)] + [cells]
+        self.numbers = [{e: i for i, e in enumerate(members)} for members in self.members]
+
+
+def entities_of(vertices, dimension):
+    """The vertices, edges or triangles of a triangle or tetrahedron, in the order of PUMI."""
+    corners = {0: [(0,), (1,), (2,), (3,)], 1: [(0, 1), (1, 2), (0, 2), (0, 3), (1, 3), (2, 3)],
+               2: [(0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3)]}[dimension]
+    return [tuple(sorted(vertices[i] for i in corner)) for corner in corners if max(corner) < len(vertices)]
+
+
+def write_apf(prefix, mesh, parts):
+    """Writes a periodic mesh of tetrahedra in the format of PUMI, one file per part.
+
+    mesh: a mesh as for the netCDF format
+    parts: the part of every cell
+    """
+    cells = [tuple(int(v) for v in cell) for cell in mesh.cells]
+    pieces = [ApfPart([cell for cell, part in zip(cells, parts) if part == p]) for p in range(max(parts) + 1)]
+    conditions = {face: int(condition) for cell, values in zip(cells, mesh.conditions)
+                  for face, condition in zip(entities_of(cell, 2), values) if condition}
+    # the entities on the boundary, and those of them which are the same ones in the periodic mesh
+    boundary = {e for face in conditions for d in range(3) for e in entities_of(face, d)}
+    copies = [{} for _ in range(3)]
+    for e in sorted(boundary):
+        copies[len(e) - 1].setdefault(frozenset(int(mesh.identified[v]) for v in e), []).append(e)
+
+    def links(d, p, pairs):
+        """What a part has in common with the others: a list of the peers, the numbers of their common
+        entities, and these, in the same order for both. Two entities of the same part are in the
+        lists of the part itself and of a peer behind the last part."""
+        lists = {}
+        here = pieces[p].numbers[d]
+        for q, piece in enumerate(pieces):
+            there = piece.numbers[d]
+            if q == p:
+                local = [(here[a], here[b]) for a, b in pairs if a in here and b in here and here[a] < here[b]]
+                lists[p] = [a for a, _ in local]
+                lists[len(pieces)] = [b for _, b in local]
+            elif p < q:
+                lists[q] = [here[a] for a, b in pairs if a in here and b in there]
+            else:
+                lists[q] = [here[b] for a, b in pairs if a in there and b in here]
+        peers = sorted(q for q in lists if lists[q])
+        return [len(peers), *peers, *(len(lists[q]) for q in peers), *(e for q in peers for e in lists[q])]
+
+    for p, piece in enumerate(pieces):
+        with open(f"{prefix}{p}.smb", "wb") as out:
+
+            def integers(values):
+                out.write(np.asarray(values, dtype=">u4").tobytes())
+
+            def reals(values):
+                out.write(np.asarray(values, dtype=">f8").tobytes())
+
+            vertices, edges, faces, own = piece.members
+            # version 4 of the format, whose cells may have four other types: quadrilaterals,
+            # hexahedra, wedges and pyramids, which lie between the triangles and the tetrahedra
+            integers([0, 4, 3, len(pieces)])
+            integers([len(vertices), len(edges), len(faces), 0, 0, 0, 0, len(own)])
+            integers([piece.numbers[0][v] for e in edges for v in entities_of(e, 0)])
+            integers([piece.numbers[1][e] for face in faces for e in entities_of(face, 1)])
+            integers([piece.numbers[2][face] for cell in own for face in entities_of(cell, 2)])
+            reals(mesh.points[[v for v, in vertices]])
+            reals(np.zeros((len(vertices), 2)))
+            integers(links(0, p, [(v, v) for v in sorted({v for other in pieces for v in other.members[0]})]))
+            # the entity of the model everything belongs to: a number and the dimension
+            integers([x for members in piece.members for e in members for x in (0, 2 if e in boundary else 3)])
+
+            # two tags of an integer each: of the cells and of the faces with a boundary condition
+            integers([2])
+            for name in (b"group", b"boundary condition"):
+                integers([0, 1])
+                out.write(name + b"\0")
+            tagged = [face for face in faces if face in conditions]
+            integers([0, 0, 0, 0, 0, len(tagged)])
+            integers([piece.numbers[2][face] for face in tagged] + [conditions[face] for face in tagged])
+            integers([0, 0] * 4 + [len(own), 0])
+            integers([*range(len(own)), *mesh.groups[np.equal(parts, p)]])
+
+            for d in range(3):
+                integers(links(d, p, [pair for same in copies[d].values() for pair in itertools.permutations(same, 2)]))
+            integers([0] * 5)
+
+
+def generate_apf():
+    """A periodic mesh in the format of PUMI, in one part and in two."""
+    box = periodic_box((3, 3, 1), (0, 1), lambda x, y, z: int(x > 1))
+    # PUMGen writes the cells of one part after the other, and in the same way the vertices, where
+    # one which several parts have belongs to the part with the fewest cells, here the first one
+    cells = np.argsort(box.parts, kind="stable")
+    owner = [int(v not in box.cells[box.parts == 0]) for v in range(len(box.points))]
+    vertices = np.argsort(owner, kind="stable")
+    number = np.argsort(vertices)
+    first = {}
+    for v in vertices:
+        first.setdefault(box.identified[v], number[v])
+    mesh = NetCdfMesh(box.points[vertices], number[box.cells[cells]], box.groups[cells], box.conditions[cells],
+                      box.parts[cells], [first[box.identified[v]] for v in vertices])
+    write_apf("periodic-1part-", mesh, np.zeros(len(cells), dtype=int))
+    write_apf("periodic-2parts-", mesh, mesh.parts)
+    with h5py.File("periodic-apf.puml.h5", "w") as out:
+        out.create_dataset("connect", data=mesh.cells.astype("<u8"))
+        out.create_dataset("geometry", data=mesh.points.astype("<f8"))
+        out.create_dataset("group", data=mesh.groups.astype("<i4"))
+        packed = (mesh.conditions << np.array([0, 8, 16, 24])).sum(axis=1)
+        out.create_dataset("boundary", data=packed.astype("<i4"))
+        out.create_dataset("identify", data=mesh.identified.astype("<u8"))
+
+
 def write_vtkhdf_reference(path, linear_reference):
     """Reference of the VTKHDF view of a mesh of tetrahedra: its datasets and the view's cells."""
     with h5py.File(linear_reference, "r") as linear, h5py.File(path, "w") as out:
@@ -1259,6 +1374,7 @@ def main():
     generate_arc()
     generate_netcdf()
     generate_netcdf_periodic()
+    generate_apf()
     gmsh.finalize()
 
 

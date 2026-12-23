@@ -413,6 +413,17 @@ else()
                   EXPECT_ERROR "netCDF is not supported in this version")
 endif()
 
+# a periodic mesh in the format of PUMI, which has one file per rank
+if(SCOREC)
+  pumgen_add_test(apf.periodic.np1 RANKS 1 SOURCE apf INPUT periodic-1part-.smb
+                  REFERENCE periodic-apf.puml.h5 IDENTIFY)
+  pumgen_add_test(apf.periodic.np2 RANKS 2 SOURCE apf INPUT periodic-2parts-.smb
+                  REFERENCE periodic-apf.puml.h5 IDENTIFY)
+else()
+  pumgen_add_test(apf.unavailable RANKS 1 SOURCE apf INPUT periodic-1part-.smb
+                  EXPECT_ERROR "has been compiled without SCOREC")
+endif()
+
 # the models of SimModeler
 if(SIMMETRIX AND EXISTS "${SIMMETRIX_INCLUDE_DIR}/SimStandIn.h")
   include(SimModSuiteTests.cmake)
