@@ -31,7 +31,6 @@ template <typename Parser> Mesh readWithOneRank(const std::string& file, MPI_Com
     if (!parser.parseFile(file)) {
       logError() << file.c_str() << std::endl << parser.getErrorMessage();
     }
-    builder.postprocess();
     if (builder.hasHighOrder()) {
       logInfo() << "The mesh has cells of higher order; the vertices of the cells become the "
                    "vertices of the mesh";

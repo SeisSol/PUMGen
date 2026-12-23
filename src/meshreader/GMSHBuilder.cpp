@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <limits>
 #include <numeric>
-#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -20,14 +19,6 @@ template <typename T> void release(std::vector<T>& values) { std::vector<T>().sw
 
 std::size_t nodesOf(CellType type, std::uint8_t order) { return lagrangeNodeCount(type, order); }
 } // namespace
-
-void GMSHBuilder::resizeIdentifyIfNeeded(std::size_t newSize) {
-  const auto oldSize = identify.size();
-  if (newSize > oldSize) {
-    identify.resize(newSize);
-    std::iota(identify.begin() + static_cast<std::ptrdiff_t>(oldSize), identify.end(), oldSize);
-  }
-}
 
 void GMSHBuilder::setNumVertices(std::size_t numVertices) { vertices.resize(numVertices); }
 
@@ -74,42 +65,11 @@ void GMSHBuilder::addElement(long type, long tag, long* node, std::size_t numNod
 }
 
 void GMSHBuilder::addVertexLink(std::size_t vertex, std::size_t linkVertex) {
-  // needed in case we parse periodic before we parse the vertex/node section
-  resizeIdentifyIfNeeded(vertex + 1);
-  identify[vertex] = linkVertex;
+  periodic.push_back({vertex, linkVertex});
 }
 
 void GMSHBuilder::addPhysicalName(int dimension, long tag, const std::string& name) {
   physicalNames.push_back({dimension, tag, name});
-}
-
-void GMSHBuilder::postprocess() {
-  // GMSH does not pick the same node to identify for all
-  // thus, stratify (i.e. "path compress" in "union find" terms)
-
-  if (!identify.empty()) {
-    // only resize if we have an identification array
-    resizeIdentifyIfNeeded(vertices.size());
-    for (std::size_t i = 0; i < identify.size(); ++i) {
-      if (identify[i] != i) {
-
-        // find until we loop
-        std::size_t curr = i;
-        std::set<std::size_t> equivalent;
-        equivalent.insert(curr);
-        while (equivalent.find(identify[curr]) == equivalent.end()) {
-          curr = identify[curr];
-          equivalent.insert(curr);
-        }
-
-        // then set everything to one value
-        const auto identifyEquiv = *equivalent.begin();
-        for (const auto& index : equivalent) {
-          identify[index] = identifyEquiv;
-        }
-      }
-    }
-  }
 }
 
 bool GMSHBuilder::hasHighOrder() const {
@@ -157,20 +117,16 @@ Mesh prepareMesh(GMSHBuilder& builder) {
     release(builder.vertices);
   }
 
-  if (!builder.identify.empty()) {
-    // a class of identified nodes is represented by its first vertex
-    std::vector<std::uint64_t> representative(numNodes, NoId);
-    mesh.identify.resize(mesh.geometry.size() / 3);
-    for (std::size_t node = 0; node < numNodes; ++node) {
-      if (vertexOf[node] != NoId) {
-        auto& first = representative[builder.identify[node]];
-        if (first == NoId) {
-          first = vertexOf[node];
-        }
-        mesh.identify[vertexOf[node]] = first;
+  if (!builder.periodic.empty()) {
+    // vertices are linked to vertices, and the other nodes of a cell to each other
+    std::vector<VertexPair> pairs;
+    for (const auto& [a, b] : builder.periodic) {
+      if (vertexOf[a] != NoId && vertexOf[b] != NoId) {
+        pairs.push_back({vertexOf[a], vertexOf[b]});
       }
     }
-    release(builder.identify);
+    release(builder.periodic);
+    mesh.identify = identifyVertices(pairs, mesh.vertexCount());
   }
 
   // the boundary conditions of the faces of the cells, from the surface mesh

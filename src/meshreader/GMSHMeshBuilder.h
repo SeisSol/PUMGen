@@ -19,7 +19,6 @@ class GMSHMeshBuilder {
   virtual void addElement(long type, long tag, long* node, std::size_t numNodes) = 0;
   virtual void addVertexLink(std::size_t vertex, std::size_t linkVertex) = 0;
   virtual void addPhysicalName(int /*dimension*/, long /*tag*/, const std::string& /*name*/) {}
-  virtual void postprocess() = 0;
 };
 
 } // namespace puml

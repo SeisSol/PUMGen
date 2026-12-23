@@ -63,6 +63,7 @@ add_library(pumgen-core STATIC
   src/mesh/CellType.cpp
   src/mesh/DistributeMesh.cpp
   src/mesh/FaceKey.cpp
+  src/mesh/Identification.cpp
   src/mesh/MeshSummary.cpp
   src/mesh/PhysicalName.cpp
   src/mesh/QuadraticCell.cpp

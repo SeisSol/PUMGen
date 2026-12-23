@@ -24,7 +24,7 @@ FACE_NODES = [(1, 0, 2), (0, 1, 3), (1, 2, 3), (2, 0, 3)]
 WIDTH, DEPTH, LAYER = 2.0, 1.0, 0.25
 # OpenCASCADE enlarges bounding boxes slightly, so classify with a generous tolerance
 TOL = 1e-3
-FREE_SURFACE, INTERFACE, ABSORBING = 101, 103, 105
+FREE_SURFACE, INTERFACE, ABSORBING, PERIODIC = 101, 103, 105, 106
 
 
 def boundary_offset(tag):
@@ -391,6 +391,40 @@ def generate_periodic_tiny():
     write_mesh("periodic-tiny-v41.msh", 4.1)
     write_mesh("periodic-tiny-binary-v41.msh", 4.1, binary=True)
     write_reference("periodic-tiny.puml.h5", "periodic-tiny-v41.msh", periodic=True)
+
+
+def generate_periodic_blocks():
+    """A flat box of two by two blocks which is periodic in x and y. The parts of its sides take turns
+    in being the copy, such that two of its four edges along z are linked to two others each, and
+    the others to none."""
+    gmsh.clear()
+    gmsh.model.add("periodic-blocks")
+    width, height = 0.5, 0.25
+    blocks = [(3, gmsh.model.occ.addBox(x, y, 0, width, width, height)) for x in (0, width) for y in (0, width)]
+    gmsh.model.occ.fragment(blocks[:1], blocks[1:])
+    gmsh.model.occ.synchronize()
+
+    def side(lower, upper):
+        ((_, tag),) = gmsh.model.getEntitiesInBoundingBox(*(x - TOL for x in lower), *(x + TOL for x in upper), 2)
+        return tag
+
+    def make_periodic(copy, original, x, y):
+        gmsh.model.mesh.setPeriodic(2, [copy], [original], [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, 0, 0, 0, 0, 1])
+
+    left = [side((0, y, 0), (0, y + width, height)) for y in (0, width)]
+    right = [side((1, y, 0), (1, y + width, height)) for y in (0, width)]
+    front = [side((x, 0, 0), (x + width, 0, height)) for x in (0, width)]
+    back = [side((x, 1, 0), (x + width, 1, height)) for x in (0, width)]
+    make_periodic(right[0], left[0], 1, 0)
+    make_periodic(left[1], right[1], -1, 0)
+    make_periodic(back[0], front[0], 0, 1)
+    make_periodic(front[1], back[1], 0, -1)
+    gmsh.model.addPhysicalGroup(3, [tag for _, tag in gmsh.model.getEntities(3)], 1)
+    gmsh.model.addPhysicalGroup(2, left + right + front + back, PERIODIC)
+    gmsh.option.setNumber("Mesh.MeshSizeMax", 0.3)
+    gmsh.model.mesh.generate(3)
+    write_mesh("periodic-blocks-v41.msh", 4.1)
+    write_reference("periodic-blocks.puml.h5", "periodic-blocks-v41.msh", periodic=True)
 
 
 TINY_V41 = """$MeshFormat
@@ -1128,3 +1162,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    generate_periodic_blocks()

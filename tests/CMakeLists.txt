@@ -93,7 +93,8 @@ set_tests_properties(reader.buffer-boundaries PROPERTIES ENVIRONMENT "ASAN_OPTIO
 # unit tests; the ones needing more ranks than started with are skipped
 add_executable(pumgen_unit_tests unit/Main.cpp unit/DistributorTest.cpp unit/BoundaryTest.cpp
                                  unit/VertexFilterTest.cpp unit/GMSHTypesTest.cpp
-                                 unit/CellTypeTest.cpp unit/QuadraticCellTest.cpp)
+                                 unit/CellTypeTest.cpp unit/QuadraticCellTest.cpp
+                                 unit/IdentificationTest.cpp)
 if(SIMMETRIX)
   target_sources(pumgen_unit_tests PRIVATE unit/AttributesTest.cpp)
 endif()
@@ -178,6 +179,9 @@ foreach(ranks 1 2 3)
   pumgen_add_test(msh4.periodic.np${ranks} RANKS ${ranks} SOURCE msh4 INPUT periodic-v41.msh
                   REFERENCE periodic.puml.h5 IDENTIFY)
 endforeach()
+# vertices linked to two others each, and to none, which are all the same one
+pumgen_add_test(msh4.periodic-blocks.np2 RANKS 2 SOURCE msh4 INPUT periodic-blocks-v41.msh
+                REFERENCE periodic-blocks.puml.h5 IDENTIFY)
 
 # node tags
 pumgen_add_test(msh4.coarse-offset.np2 RANKS 2 SOURCE msh4 INPUT coarse-offset-v41.msh

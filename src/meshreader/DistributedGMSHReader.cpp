@@ -9,8 +9,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <numeric>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -19,6 +17,7 @@
 #include "helper/Exchange.h"
 #include "mesh/CellType.h"
 #include "mesh/FaceKey.h"
+#include "mesh/Identification.h"
 #include "mesh/PhysicalName.h"
 #include "utils/logger.h"
 
@@ -169,10 +168,6 @@ class DistributedGMSHReader {
   struct FaceReply {
     std::uint64_t localFace;
     std::int64_t bc;
-  };
-  struct Identification {
-    std::uint64_t vertex;
-    std::uint64_t representative;
   };
   constexpr static std::int64_t NoMatch = -1;
 
@@ -546,53 +541,17 @@ class DistributedGMSHReader {
     if (!hasIdentify) {
       return;
     }
-    // rank 0 joins the periodic nodes into classes, represented by their smallest vertex; nodes
-    // which are no vertices drop out
-    std::vector<std::vector<Identification>> outgoing(size);
-    if (rank == 0) {
-      std::unordered_map<std::uint64_t, std::uint64_t> parent;
-      const auto find = [&](std::uint64_t node) {
-        auto it = parent.try_emplace(node, node).first;
-        while (it->second != it->first) {
-          const auto next = parent.find(it->second);
-          it->second = next->second;
-          it = next;
-        }
-        return it->first;
-      };
-      for (const auto& [nodeTag, masterTag] : index.periodic) {
-        const auto a = find(nodeIndex(nodeTag));
-        const auto b = find(nodeIndex(masterTag));
-        parent[std::max(a, b)] = std::min(a, b);
-      }
-      std::vector<std::uint64_t> nodes;
-      nodes.reserve(parent.size());
-      for (const auto& entry : parent) {
-        if (isVertex(entry.first)) {
-          nodes.push_back(entry.first);
-        }
-      }
-      std::unordered_map<std::uint64_t, std::uint64_t> smallest;
-      for (const auto node : nodes) {
-        const auto [it, inserted] = smallest.try_emplace(find(node), node);
-        if (!inserted) {
-          it->second = std::min(it->second, node);
-        }
-      }
-      for (const auto node : nodes) {
-        const auto vertex = vertexOf(node);
-        outgoing[vertexOwner(vertex)].push_back({vertex, vertexOf(smallest[find(node)])});
+    // rank 0 knows the links; vertices are linked to vertices, and the other nodes of a cell to
+    // each other
+    std::vector<VertexPair> pairs;
+    for (const auto& [nodeTag, masterTag] : index.periodic) {
+      const auto node = nodeIndex(nodeTag);
+      const auto master = nodeIndex(masterTag);
+      if (isVertex(node) && isVertex(master)) {
+        pairs.push_back({vertexOf(node), vertexOf(master)});
       }
     }
-
-    const auto localFirst = localFirstVertex();
-    local.identify.resize(localVertexCount());
-    std::iota(local.identify.begin(), local.identify.end(), localFirst);
-    for (const auto& identifications : exchangeByRank(outgoing, comm)) {
-      for (const auto& identification : identifications) {
-        local.identify[identification.vertex - localFirst] = identification.representative;
-      }
-    }
+    local.identify = identifyVertices(std::move(pairs), localVertexCount(), comm);
   }
 
   MPI_Comm comm;

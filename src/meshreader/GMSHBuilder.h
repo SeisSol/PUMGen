@@ -14,6 +14,7 @@
 #include "GMSHMeshBuilder.h"
 #include "mesh/CellType.h"
 #include "mesh/FaceKey.h"
+#include "mesh/Identification.h"
 #include "mesh/Mesh.h"
 #include "mesh/PhysicalName.h"
 
@@ -26,7 +27,8 @@ namespace puml {
 class GMSHBuilder : public GMSHMeshBuilder {
   public:
   std::vector<std::array<double, 3>> vertices;
-  std::vector<std::size_t> identify;
+  /** The nodes which $Periodic links */
+  std::vector<VertexPair> periodic;
 
   std::vector<CellType> cellTypes;
   std::vector<std::uint8_t> cellOrders;
@@ -46,13 +48,9 @@ class GMSHBuilder : public GMSHMeshBuilder {
   void addElement(long type, long tag, long* node, std::size_t numNodes) override;
   void addVertexLink(std::size_t vertex, std::size_t linkVertex) override;
   void addPhysicalName(int dimension, long tag, const std::string& name) override;
-  void postprocess() override;
 
   /** Whether a cell is of an order higher than one */
   [[nodiscard]] bool hasHighOrder() const;
-
-  private:
-  void resizeIdentifyIfNeeded(std::size_t newSize);
 };
 
 /**
