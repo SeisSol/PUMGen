@@ -5,17 +5,18 @@
 #ifndef PUMGEN_SRC_MESHREADER_GMSHBUILDER_H_
 #define PUMGEN_SRC_MESHREADER_GMSHBUILDER_H_
 
-#include <mpi.h>
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
+#include <string>
 #include <vector>
 
 #include "GMSHMeshBuilder.h"
-#include "input/MeshData.h"
 #include "mesh/CellType.h"
+#include "mesh/FaceKey.h"
+#include "mesh/Identification.h"
+#include "mesh/Mesh.h"
+#include "mesh/PhysicalName.h"
 
 namespace puml {
 
@@ -25,12 +26,9 @@ namespace puml {
  */
 class GMSHBuilder : public GMSHMeshBuilder {
   public:
-  /** Fills up the faces of three vertices */
-  static constexpr std::uint64_t NoVertex = std::numeric_limits<std::uint64_t>::max();
-  using Face = std::array<std::uint64_t, MaxFaceVertices>;
-
   std::vector<std::array<double, 3>> vertices;
-  std::vector<std::size_t> identify;
+  /** The nodes which $Periodic links */
+  std::vector<VertexPair> periodic;
 
   std::vector<CellType> cellTypes;
   std::vector<std::uint8_t> cellOrders;
@@ -38,8 +36,8 @@ class GMSHBuilder : public GMSHMeshBuilder {
   std::vector<std::uint64_t> cellNodes;
   std::vector<int> groups;
 
-  /** The vertices of the faces of the surface mesh, sorted */
-  std::vector<Face> facets;
+  /** The faces of the surface mesh */
+  std::vector<FaceKey> facets;
   std::vector<int> bcs;
 
   std::vector<PhysicalName> physicalNames;
@@ -50,31 +48,9 @@ class GMSHBuilder : public GMSHMeshBuilder {
   void addElement(long type, long tag, long* node, std::size_t numNodes) override;
   void addVertexLink(std::size_t vertex, std::size_t linkVertex) override;
   void addPhysicalName(int dimension, long tag, const std::string& name) override;
-  void postprocess() override;
 
   /** Whether a cell is of an order higher than one */
   [[nodiscard]] bool hasHighOrder() const;
-
-  private:
-  void resizeIdentifyIfNeeded(std::size_t newSize);
-};
-
-/**
- * A whole mesh, as rank 0 holds it before distributing it.
- */
-struct GlobalMesh {
-  std::vector<CellType> cellTypes;
-  /** The vertices of all cells, one cell after the other */
-  std::vector<std::uint64_t> connectivity;
-  std::vector<double> geometry;
-  std::vector<int> groups;
-  /** As many per cell as its kind has faces */
-  std::vector<int> boundaries;
-  std::vector<std::uint64_t> identify;
-  /** Empty if all cells are linear */
-  std::vector<std::uint8_t> orders;
-  std::vector<double> highOrderGeometry;
-  std::vector<PhysicalName> physicalNames;
 };
 
 /**
@@ -83,13 +59,7 @@ struct GlobalMesh {
  * the nodes; the other nodes of a cell go to its higher-order geometry. The boundary conditions of
  * the surface mesh are assigned to the faces of the cells.
  */
-GlobalMesh prepareMesh(GMSHBuilder& builder);
-
-/**
- * Sends every rank its part of the mesh rank 0 holds: the chunks of getChunksize of the cells and
- * of the vertices. Collective.
- */
-LocalMesh distributeMesh(GlobalMesh& mesh, MPI_Comm comm);
+Mesh prepareMesh(GMSHBuilder& builder);
 
 } // namespace puml
 

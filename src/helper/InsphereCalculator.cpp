@@ -2,148 +2,21 @@
 //
 // SPDX-License-Identifier: BSD-3-Clause
 #include "InsphereCalculator.h"
-#include "third_party/MPITraits.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <iterator>
-#include <mpi.h>
-#include <unordered_map>
+#include <cstddef>
+#include <limits>
 
-#include "MPIConvenience.h"
+#include "mesh/CellType.h"
 
-CellVertices::CellVertices(const std::vector<puml::CellType>& cellTypes,
-                           const std::vector<std::uint64_t>& connectivity,
-                           const std::vector<double>& geometry, MPI_Comm comm)
-    : cellTypes(cellTypes), connectivity(connectivity), geometry(geometry) {
-  if (!cellTypes.empty() &&
-      std::any_of(cellTypes.begin(), cellTypes.end(),
-                  [&](puml::CellType type) { return type != cellTypes.front(); })) {
-    firstVertex.resize(cellTypes.size() + 1, 0);
-    for (std::size_t cell = 0; cell < cellTypes.size(); ++cell) {
-      firstVertex[cell + 1] = firstVertex[cell] + puml::shapeOf(cellTypes[cell]).vertexCount;
-    }
-  }
+std::vector<double> calculateInsphere(const puml::CellVertices& cells) {
+  std::vector<double> inspheres(cells.cellCount());
 
-  int commsize;
-  MPI_Comm_size(comm, &commsize);
-  MPI_Comm_rank(comm, &commrank);
-
-  MPI_Datatype vertexType;
-
-  MPI_Type_contiguous(3, MPI_DOUBLE, &vertexType);
-  MPI_Type_commit(&vertexType);
-
-  std::vector<std::size_t> outrequests(commsize);
-  std::vector<std::size_t> inrequests(commsize);
-
-  std::size_t localVertices = geometry.size() / 3;
-
-  vertexDist.resize(commsize + 1);
-
-  MPI_Allgather(&localVertices, 1, tndm::mpi_type_t<std::size_t>(), vertexDist.data() + 1, 1,
-                tndm::mpi_type_t<std::size_t>(), comm);
-
-  for (std::size_t i = 0; i < commsize; ++i) {
-    vertexDist[i + 1] += vertexDist[i];
-  }
-
-  outidxmap.resize(commsize);
-
-  for (std::size_t node = 0; node < connectivity.size(); ++node) {
-    const auto vertex = connectivity[node];
-    auto itPosition = std::upper_bound(vertexDist.begin(), vertexDist.end(), vertex);
-    auto position = std::distance(vertexDist.begin(), itPosition) - 1;
-    auto localVertex = vertex - vertexDist[position];
-
-    // only transfer each vertex coordinate once, and only if it's not already on the same rank
-    if (position != commrank &&
-        outidxmap[position].find(localVertex) == outidxmap[position].end()) {
-      outidxmap[position][localVertex] = outrequests[position];
-      ++outrequests[position];
-    }
-  }
-
-  MPI_Alltoall(outrequests.data(), 1, tndm::mpi_type_t<std::size_t>(), inrequests.data(), 1,
-               tndm::mpi_type_t<std::size_t>(), comm);
-
-  outdisp.resize(commsize + 1);
-  std::vector<std::size_t> indisp(commsize + 1);
-  for (std::size_t i = 1; i < commsize + 1; ++i) {
-    outdisp[i] = outdisp[i - 1] + outrequests[i - 1];
-    indisp[i] = indisp[i - 1] + inrequests[i - 1];
-  }
-
-  std::vector<std::size_t> inidx(indisp[commsize]);
-
-  {
-    std::vector<std::size_t> outidx(outdisp[commsize]);
-
-    std::vector<std::size_t> counter(commsize);
-
-    for (std::size_t i = 0; i < commsize; ++i) {
-      for (const auto& [localVertex, j] : outidxmap[i]) {
-        outidx[j + outdisp[i]] = localVertex;
-      }
-    }
-
-    // transfer indices
-
-    sparseAlltoallv(outidx.data(), outrequests.data(), outdisp.data(),
-                    tndm::mpi_type_t<std::size_t>(), inidx.data(), inrequests.data(), indisp.data(),
-                    tndm::mpi_type_t<std::size_t>(), comm);
-  }
-
-  outvertices.resize(3 * outdisp[commsize]);
-
-  {
-    std::vector<double> invertices(3 * indisp[commsize]);
-
-    for (std::size_t i = 0; i < inidx.size(); ++i) {
-      for (int j = 0; j < 3; ++j) {
-        invertices[3 * i + j] = geometry[3 * inidx[i] + j];
-      }
-    }
-
-    // transfer vertices
-
-    sparseAlltoallv(invertices.data(), inrequests.data(), indisp.data(), vertexType,
-                    outvertices.data(), outrequests.data(), outdisp.data(), vertexType, comm);
-  }
-
-  MPI_Type_free(&vertexType);
-}
-
-std::array<std::array<double, 3>, puml::MaxCellVertices>
-CellVertices::operator()(std::size_t cell) const {
-  std::array<std::array<double, 3>, puml::MaxCellVertices> vertices{};
-  const auto count = puml::shapeOf(cellTypes[cell]).vertexCount;
-  const auto first = firstVertex.empty() ? cell * count : firstVertex[cell];
-  for (std::size_t j = 0; j < count; ++j) {
-    auto vertex = connectivity[first + j];
-    auto itPosition = std::upper_bound(vertexDist.begin(), vertexDist.end(), vertex);
-    auto position = std::distance(vertexDist.begin(), itPosition) - 1;
-    auto localVertex = vertex - vertexDist[position];
-    if (position == commrank) {
-      vertices[j][0] = geometry[localVertex * 3 + 0];
-      vertices[j][1] = geometry[localVertex * 3 + 1];
-      vertices[j][2] = geometry[localVertex * 3 + 2];
-    } else {
-      auto transferidx = outidxmap[position].at(localVertex) + outdisp[position];
-      vertices[j][0] = outvertices[transferidx * 3 + 0];
-      vertices[j][1] = outvertices[transferidx * 3 + 1];
-      vertices[j][2] = outvertices[transferidx * 3 + 2];
-    }
-  }
-  return vertices;
-}
-
-std::vector<double> calculateInsphere(const CellVertices& cells) {
-  std::vector<double> inspheres(cells.numCells());
-
-  for (std::size_t i = 0; i < cells.numCells(); ++i) {
+  for (std::size_t i = 0; i < cells.cellCount(); ++i) {
     const auto& shape = puml::shapeOf(cells.type(i));
-    const auto vertices = cells(i);
+    const auto vertices = cells.coordinates(i);
     std::array<double, 3> center{};
     for (std::size_t v = 0; v < shape.vertexCount; ++v) {
       for (int d = 0; d < 3; ++d) {
@@ -176,4 +49,14 @@ std::vector<double> calculateInsphere(const CellVertices& cells) {
   }
 
   return inspheres;
+}
+
+double smallestInsphere(const puml::CellVertices& cells, MPI_Comm comm) {
+  double smallest = std::numeric_limits<double>::infinity();
+  const auto inspheres = calculateInsphere(cells);
+  if (!inspheres.empty()) {
+    smallest = *std::min_element(inspheres.begin(), inspheres.end());
+  }
+  MPI_Allreduce(MPI_IN_PLACE, &smallest, 1, MPI_DOUBLE, MPI_MIN, comm);
+  return smallest;
 }

@@ -5,6 +5,7 @@
 #define PUMGEN_SRC_SIZING_VELOCITYAWARESETTINGS_H_
 
 #include <array>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,13 +35,17 @@ struct SimpleCuboid {
 
 struct VelocityRefinementCube {
   VelocityRefinementCube(SimpleCuboid cuboid, double targetedFrequency,
-                         int bypassFindRegionAndUseGroup)
+                         std::optional<int> bypassFindRegionAndUseGroup)
       : cuboid(cuboid), targetedFrequency(targetedFrequency),
         bypassFindRegionAndUseGroup(bypassFindRegionAndUseGroup) {}
 
   SimpleCuboid cuboid;
   double targetedFrequency;
-  int bypassFindRegionAndUseGroup;
+  /**
+   * The group whose material is used in the whole cuboid; without it, that of the region of the
+   * model which contains the point
+   */
+  std::optional<int> bypassFindRegionAndUseGroup;
 };
 
 class VelocityAwareRefinementSettings {
@@ -49,7 +54,7 @@ class VelocityAwareRefinementSettings {
   VelocityAwareRefinementSettings(double elementsPerWaveLength, std::string easiFileName);
 
   void addRefinementRegion(SimpleCuboid cuboid, double targetedFrequency,
-                           int bypassFindRegionAndUseGroup);
+                           std::optional<int> bypassFindRegionAndUseGroup);
 
   [[nodiscard]] bool isVelocityAwareRefinementOn() const;
 

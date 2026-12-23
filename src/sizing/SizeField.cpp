@@ -41,7 +41,7 @@ std::vector<double> cuboidMeshSizes(const VelocityAwareMeshSize& meshSize,
       }
     }
   }
-  const std::vector<int> groups(points.size(), region.bypassFindRegionAndUseGroup);
+  const std::vector<int> groups(points.size(), region.bypassFindRegionAndUseGroup.value());
   const std::vector<double> frequencies(points.size(), region.targetedFrequency);
   const auto values = meshSize.meshSizes(points, groups, frequencies);
   for (std::size_t p = 0; p < points.size(); ++p) {

@@ -6,6 +6,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -29,15 +30,15 @@ class VelocityAwareMeshSize {
 
   /**
    * The highest targeted frequency of the refinement regions containing the point (0 if there is
-   * none) and the group fixed by that region (0 if the region does not fix one).
+   * none) and the group fixed by that region, if it fixes one.
    */
-  [[nodiscard]] std::pair<double, int>
+  [[nodiscard]] std::pair<double, std::optional<int>>
   targetedFrequencyAndGroup(const std::array<double, 3>& point) const;
 
   /**
    * The mesh sizes at the points for the given frequencies, with the material of the given
-   * groups; points with a frequency of 0 or a group <= 0 get std::numeric_limits<double>::max().
-   * The material model is evaluated for all points at once.
+   * groups; points with a frequency of 0 get std::numeric_limits<double>::max(). The material model
+   * is evaluated for all points at once; it is an error if it does not know one of their groups.
    */
   [[nodiscard]] std::vector<double> meshSizes(const std::vector<std::array<double, 3>>& points,
                                               const std::vector<int>& groups,

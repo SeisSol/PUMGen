@@ -13,11 +13,15 @@ file(MAKE_DIRECTORY ${PUMGEN_TEST_OUTPUT})
 
 # pumgen_add_test(<name> RANKS <n> SOURCE <source> INPUT <fixture>
 #                 [REFERENCE <fixture> [TOLERANCE <tolerance>] [IDENTIFY] [HIGHORDER] [MIXED] [VTKHDF]]
-#                 [EXPECT_OUTPUT <regex>] [EXPECT_ERROR <regex>]
-#                 [OUTPUT <file>] [EXPECT_XDMF <regex>] [ARGS <argument>...])
+#                 [EXPECT_OUTPUT <regex>] [EXPECT_ERROR <regex>] [EXPECT_TEXTS <text>...]
+#                 [REJECT_OUTPUT <regex>] [OUTPUT <file> [DEFAULT_OUTPUT]] [EXPECT_XDMF <regex>]
+#                 [ARGS <argument>...] [ENVIRONMENT <variable>=<value>...])
+#
+# With DEFAULT_OUTPUT, pumgen itself has to choose the name of the output.
 function(pumgen_add_test name)
-  cmake_parse_arguments(PARSE_ARGV 1 TEST "IDENTIFY;HIGHORDER;MIXED;VTKHDF"
-                        "RANKS;SOURCE;INPUT;OUTPUT;REFERENCE;TOLERANCE;EXPECT_OUTPUT;EXPECT_ERROR;EXPECT_XDMF" "ARGS")
+  cmake_parse_arguments(PARSE_ARGV 1 TEST "IDENTIFY;HIGHORDER;MIXED;VTKHDF;DEFAULT_OUTPUT"
+                        "RANKS;SOURCE;INPUT;OUTPUT;REFERENCE;TOLERANCE;EXPECT_OUTPUT;REJECT_OUTPUT;EXPECT_ERROR;EXPECT_XDMF"
+                        "ARGS;EXPECT_TEXTS;ENVIRONMENT")
   set(output ${PUMGEN_TEST_OUTPUT}/${name}.puml.h5)
   if(DEFINED TEST_OUTPUT)
     set(output ${TEST_OUTPUT})
@@ -39,12 +43,22 @@ function(pumgen_add_test name)
   if(NOT IS_ABSOLUTE ${input})
     set(input ${PUMGEN_TEST_FIXTURES}/${input})
   endif()
-  list(APPEND command -s ${TEST_SOURCE} ${TEST_ARGS} ${input} ${output})
+  list(APPEND command -s ${TEST_SOURCE} ${TEST_ARGS} ${input})
+  if(NOT TEST_DEFAULT_OUTPUT)
+    list(APPEND command ${output})
+  endif()
   string(REPLACE ";" "|" command "${command}")
 
   set(script_args -DCOMMAND=${command} -DOUTPUT=${output})
   if(DEFINED TEST_EXPECT_OUTPUT)
     list(APPEND script_args "-DEXPECT_OUTPUT=${TEST_EXPECT_OUTPUT}")
+  endif()
+  if(DEFINED TEST_REJECT_OUTPUT)
+    list(APPEND script_args "-DREJECT_OUTPUT=${TEST_REJECT_OUTPUT}")
+  endif()
+  if(DEFINED TEST_EXPECT_TEXTS)
+    string(REPLACE ";" "|" texts "${TEST_EXPECT_TEXTS}")
+    list(APPEND script_args "-DEXPECT_TEXTS=${texts}")
   endif()
   if(DEFINED TEST_EXPECT_XDMF)
     list(APPEND script_args "-DEXPECT_XDMF=${TEST_EXPECT_XDMF}")
@@ -73,9 +87,9 @@ function(pumgen_add_test name)
 
   add_test(NAME pumgen.${name} COMMAND ${CMAKE_COMMAND} ${script_args} -P
                                        ${CMAKE_CURRENT_SOURCE_DIR}/RunPumgenTest.cmake)
-  set_tests_properties(
-    pumgen.${name} PROPERTIES PROCESSORS ${TEST_RANKS} TIMEOUT 120 ENVIRONMENT
-                              "ASAN_OPTIONS=detect_leaks=0")
+  set(environment "ASAN_OPTIONS=detect_leaks=0" ${TEST_ENVIRONMENT})
+  set_tests_properties(pumgen.${name} PROPERTIES PROCESSORS ${TEST_RANKS} TIMEOUT 120 ENVIRONMENT
+                                                 "${environment}")
 endfunction()
 
 # the GMSH parsers with a tiny read buffer
@@ -87,7 +101,11 @@ set_tests_properties(reader.buffer-boundaries PROPERTIES ENVIRONMENT "ASAN_OPTIO
 # unit tests; the ones needing more ranks than started with are skipped
 add_executable(pumgen_unit_tests unit/Main.cpp unit/DistributorTest.cpp unit/BoundaryTest.cpp
                                  unit/VertexFilterTest.cpp unit/GMSHTypesTest.cpp
-                                 unit/CellTypeTest.cpp)
+                                 unit/CellTypeTest.cpp unit/QuadraticCellTest.cpp
+                                 unit/IdentificationTest.cpp unit/MeshCheckTest.cpp)
+if(SIMMETRIX)
+  target_sources(pumgen_unit_tests PRIVATE unit/AttributesTest.cpp)
+endif()
 target_include_directories(pumgen_unit_tests SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/submodules/doctest)
 target_link_libraries(pumgen_unit_tests PRIVATE pumgen-core)
 foreach(ranks 1 3)
@@ -145,6 +163,13 @@ pumgen_add_test(msh4.layered.compact.np3 RANKS 3 SOURCE msh4 INPUT layered-v41.m
 pumgen_add_test(msh2.coarse-o2.compact.np2 RANKS 2 SOURCE msh2 INPUT coarse-o2-v22.msh
                 REFERENCE coarse-o2.puml.h5 HIGHORDER ARGS --compactify-datatypes)
 
+# both, by several ranks and in several rounds
+foreach(filter scaleoffset deflate1)
+  pumgen_add_test(msh4.layered.compact-${filter}.np3 RANKS 3 SOURCE msh4 INPUT layered-v41.msh
+                  REFERENCE layered.puml.h5
+                  ARGS --compactify-datatypes --filter-enable=${filter} --chunksize=4096)
+endforeach()
+
 # malformed or unsupported input
 pumgen_add_test(msh4.tiny-truncated RANKS 1 SOURCE msh4 INPUT tiny-truncated-v41.msh
                 EXPECT_ERROR "GMSH parser error")
@@ -162,6 +187,9 @@ foreach(ranks 1 2 3)
   pumgen_add_test(msh4.periodic.np${ranks} RANKS ${ranks} SOURCE msh4 INPUT periodic-v41.msh
                   REFERENCE periodic.puml.h5 IDENTIFY)
 endforeach()
+# vertices linked to two others each, and to none, which are all the same one
+pumgen_add_test(msh4.periodic-blocks.np2 RANKS 2 SOURCE msh4 INPUT periodic-blocks-v41.msh
+                REFERENCE periodic-blocks.puml.h5 IDENTIFY)
 
 # node tags
 pumgen_add_test(msh4.coarse-offset.np2 RANKS 2 SOURCE msh4 INPUT coarse-offset-v41.msh
@@ -254,6 +282,48 @@ pumgen_add_test(gambit.nogroups.np3 RANKS 3 SOURCE gambit
                 INPUT ${PUMGEN_TEST_OUTPUT}/layered-nogroups.neu
                 EXPECT_OUTPUT "1597 elements belong to no group and get group 0")
 
+# an empty group before every group, and an empty set of faces before every set
+file(READ ${PUMGEN_TEST_FIXTURES}/layered.neu gambit)
+string(REPLACE "      1597         2         3" "      1597         4         6" gambit "${gambit}")
+set(header "       ELEMENT GROUP 2.0.0\n")
+string(REPLACE "${header}"
+               "${header}GROUP:          9 ELEMENTS:          0 MATERIAL:          0 NFLAGS:          1\n\
+                Empty group\n       0\nENDOFSECTION\n${header}" gambit "${gambit}")
+set(header "       BOUNDARY CONDITIONS 2.0.0\n")
+string(REPLACE "${header}" "${header}              EmptySet9       1       0       0       6\n\
+ENDOFSECTION\n${header}" gambit "${gambit}")
+file(WRITE ${PUMGEN_TEST_OUTPUT}/layered-emptygroups.neu "${gambit}")
+foreach(ranks 1 3)
+  pumgen_add_test(gambit.emptygroups.np${ranks} RANKS ${ranks} SOURCE gambit
+                  INPUT ${PUMGEN_TEST_OUTPUT}/layered-emptygroups.neu REFERENCE layered.puml.h5
+                  TOLERANCE 1e-9)
+endforeach()
+
+# sets of faces with names, as gmsh writes them for named physical surfaces: with blanks and other
+# numbers in them, and without a number at the end
+file(READ ${PUMGEN_TEST_FIXTURES}/layered.neu gambit)
+string(REPLACE "              PhysicalSurface101" "                free surface 101" gambit "${gambit}")
+string(REPLACE "              PhysicalSurface103" "                 fault 2 / 7 103" gambit "${gambit}")
+file(WRITE ${PUMGEN_TEST_OUTPUT}/layered-names.neu "${gambit}")
+pumgen_add_test(gambit.names RANKS 1 SOURCE gambit INPUT ${PUMGEN_TEST_OUTPUT}/layered-names.neu
+                REFERENCE layered.puml.h5 TOLERANCE 1e-9)
+string(REPLACE "    free surface 101" "        free surface" gambit "${gambit}")
+file(WRITE ${PUMGEN_TEST_OUTPUT}/layered-nonumber.neu "${gambit}")
+pumgen_add_test(
+  gambit.nonumber RANKS 1 SOURCE gambit INPUT ${PUMGEN_TEST_OUTPUT}/layered-nonumber.neu
+  EXPECT_OUTPUT "The 200 faces of the set \"free surface\" get the boundary condition 0")
+
+# a boundary condition which needs more than the 8 bits per face of the default format
+file(READ ${PUMGEN_TEST_FIXTURES}/layered.neu gambit)
+string(REPLACE "PhysicalSurface103" "PhysicalSurface400" gambit "${gambit}")
+file(WRITE ${PUMGEN_TEST_OUTPUT}/layered-large.neu "${gambit}")
+pumgen_add_test(gambit.large-boundary RANKS 1 SOURCE gambit
+                INPUT ${PUMGEN_TEST_OUTPUT}/layered-large.neu
+                EXPECT_ERROR "boundary condition 300 is larger than 255 .*--boundarytype=i64")
+pumgen_add_test(gambit.large-boundary.i64.np2 RANKS 2 SOURCE gambit
+                INPUT ${PUMGEN_TEST_OUTPUT}/layered-large.neu ARGS --boundarytype=i64
+                EXPECT_OUTPUT "Boundary conditions of the inner faces: 300 ")
+
 # the XDMF file: the cells of a higher-order mesh with their vertices only, the precision of
 # compacted integers, and the file name next to an output in a directory whose name ends in .h5
 pumgen_add_test(
@@ -266,9 +336,62 @@ file(MAKE_DIRECTORY ${PUMGEN_TEST_OUTPUT}/directory.h5)
 pumgen_add_test(msh4.tiny.xdmf-path RANKS 1 SOURCE msh4 INPUT tiny-v41.msh
                 OUTPUT ${PUMGEN_TEST_OUTPUT}/directory.h5/tiny.puml.h5 EXPECT_XDMF "tiny.puml.h5:/connect")
 
+# the output beside the input, whose ending it replaces, if there is one
+foreach(input with-ending.msh without-ending)
+  string(REPLACE ".msh" "" name ${input})
+  configure_file(fixtures/tiny-v41.msh ${PUMGEN_TEST_OUTPUT}/directory.v41/${input} COPYONLY)
+  pumgen_add_test(msh4.tiny.default-output.${name} RANKS 1 SOURCE msh4
+                  INPUT ${PUMGEN_TEST_OUTPUT}/directory.v41/${input}
+                  OUTPUT ${PUMGEN_TEST_OUTPUT}/directory.v41/${name}.puml.h5 DEFAULT_OUTPUT
+                  REFERENCE tiny.puml.h5)
+endforeach()
+
 # a face of the surface mesh given twice
 pumgen_add_test(msh2.tiny-duplicateface RANKS 1 SOURCE msh2 INPUT tiny-duplicateface-v22.msh
                 EXPECT_ERROR "exists multiple times in the surface mesh")
+
+# faces of the surface mesh without a cell, whose boundary condition cannot get into the mesh
+foreach(input tiny-fault tiny-fault-binary)
+  pumgen_add_test(
+    msh4.${input}.np3 RANKS 3 SOURCE msh4 INPUT ${input}-v41.msh
+    EXPECT_OUTPUT "belong to no cell; hence, their boundary conditions are lost: 65 [(]1[)][.]")
+endforeach()
+pumgen_add_test(msh4.coarse.nothing-lost RANKS 1 SOURCE msh4 INPUT coarse-v41.msh
+                REJECT_OUTPUT "are lost")
+
+# what the check of the mesh says about a mesh without defects, and about some with defects, which are
+# only written if this is wanted
+pumgen_add_test(
+  msh4.coarse.check.np3 RANKS 3 SOURCE msh4 INPUT coarse-v41.msh REJECT_OUTPUT "SeisSol"
+  EXPECT_TEXTS "Boundary conditions of the outer faces: 1 (42), 5 (142)"
+               "Boundary conditions of the inner faces: 3 (44)")
+file(READ ${PUMGEN_TEST_FIXTURES}/tiny-v22.msh tiny)
+string(REPLACE "1 4 2 7 1 1 2 3 4" "1 4 2 7 1 2 1 3 4" mirrored "${tiny}")
+file(WRITE ${PUMGEN_TEST_OUTPUT}/tiny-mirrored.msh "${mirrored}")
+pumgen_add_test(msh2.tiny-mirrored RANKS 1 SOURCE msh2
+                INPUT ${PUMGEN_TEST_OUTPUT}/tiny-mirrored.msh
+                EXPECT_ERROR "negative volume.*The mesh has not been written")
+pumgen_add_test(
+  msh2.tiny-mirrored.warning.np3 RANKS 3 SOURCE msh2
+  INPUT ${PUMGEN_TEST_OUTPUT}/tiny-mirrored.msh ARGS --mesh-check=warning
+  EXPECT_TEXTS "whose vertices are in the order of a mirrored cell: 1, cell 0 at (0.25, 0.25, 0.25)"
+               "Outer faces whose boundary condition (0, 3, or from 65 on) needs two cells: 4, e.g."
+               "face 0 of cell 0 at (0.33333333, 0.33333333, 0)" "Finished successfully")
+pumgen_add_test(msh2.tiny-mirrored.none RANKS 1 SOURCE msh2
+                INPUT ${PUMGEN_TEST_OUTPUT}/tiny-mirrored.msh ARGS --mesh-check=none
+                REJECT_OUTPUT "negative volume|Boundary conditions of")
+string(REPLACE "1 4 2 7 1 1 2 3 4" "1 2 2 1 1 1 2 3" surface "${tiny}")
+file(WRITE ${PUMGEN_TEST_OUTPUT}/tiny-surface.msh "${surface}")
+pumgen_add_test(msh2.tiny-surface RANKS 1 SOURCE msh2 INPUT ${PUMGEN_TEST_OUTPUT}/tiny-surface.msh
+                EXPECT_ERROR "The mesh has no cells. If a gmsh model has physical groups")
+pumgen_add_test(msh4.periodic-tiny.thin RANKS 1 SOURCE msh4 INPUT periodic-tiny-v41.msh
+                EXPECT_ERROR "reach from one periodic boundary to the opposite one: 6")
+file(READ ${PUMGEN_TEST_FIXTURES}/layered.neu gambit)
+string(REPLACE "       1  6  4      261" "       1  6  4   999999" gambit "${gambit}")
+file(WRITE ${PUMGEN_TEST_OUTPUT}/layered-badvertex.neu "${gambit}")
+pumgen_add_test(gambit.badvertex RANKS 1 SOURCE gambit
+                INPUT ${PUMGEN_TEST_OUTPUT}/layered-badvertex.neu
+                EXPECT_ERROR "The cell 0 has the vertex 999998 , but the mesh has only 445 vertices")
 
 # velocity-aware sizing, with a material of shear wave speed 1 in group 1 and 2 in group 2
 if(EASI)
@@ -285,19 +408,55 @@ if(EASI)
       "320 of 320 cells lie in refinement regions.*mean edge:[^\n]*; 4 cells above 1.*longest edge:[^\n]*; 143 cells above 1"
   )
 
+  # the same with groups from 0 on, i.e. 0 and 1 instead of 1 and 2; and a mesh in finer grids, whose
+  # counts are computed independently from the reference of the layered mesh as well
+  set(from0 ${PUMGEN_TEST_OUTPUT}/groups-from-0)
+  foreach(file ${PUMGEN_TEST_FIXTURES}/velocity-material.yaml ${PUMGEN_TEST_FIXTURES}/layered.neu
+               ${CMAKE_CURRENT_BINARY_DIR}/velocity-settings.xml
+               ${CMAKE_CURRENT_BINARY_DIR}/velocity-sizefield.xml)
+    file(READ ${file} content)
+    string(REPLACE "${PUMGEN_TEST_FIXTURES}/velocity-material" "${from0}/velocity-material" content
+                   "${content}")
+    foreach(before "groups: [" "GROUP:          " "bypassFindRegionAndUseGroup=\"")
+      string(REPLACE "${before}1" "${before}0" content "${content}")
+      string(REPLACE "${before}2" "${before}1" content "${content}")
+    endforeach()
+    get_filename_component(name ${file} NAME)
+    file(WRITE ${from0}/${name} "${content}")
+  endforeach()
+  file(READ ${from0}/velocity-settings.xml settings)
+  string(REPLACE "frequency=\"1\"" "frequency=\"4\"" settings "${settings}")
+  file(WRITE ${from0}/velocity-settings-fine.xml "${settings}")
+  pumgen_add_test(
+    gambit.groups-from-0.velocity-check RANKS 2 SOURCE gambit INPUT ${from0}/layered.neu
+    ARGS --velocity-check=${from0}/velocity-settings-fine.xml
+    EXPECT_OUTPUT
+      "1597 of 1597 cells lie in refinement regions.*mean edge:[^\n]*; 1474 cells above 1.*longest edge:[^\n]*; 1572 cells above 1"
+  )
+  pumgen_add_test(
+    msh4.coarse.velocity-check.unknown-group RANKS 1 SOURCE msh4 INPUT coarse-v41.msh
+    ARGS --velocity-check=${from0}/velocity-settings.xml
+    EXPECT_ERROR "The material model does not give the wave speeds.*in group 2")
+
   # the expected grids are verified independently; they must not depend on the number of ranks
-  foreach(ranks 1 3)
-    set(prefix ${PUMGEN_TEST_OUTPUT}/sizefield-np${ranks})
+  function(pumgen_add_sizefield_test name ranks settings)
+    set(prefix ${PUMGEN_TEST_OUTPUT}/${name})
     set(command ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${ranks} ${MPIEXEC_PREFLAGS}
-                $<TARGET_FILE:pumgen-sizefield> ${MPIEXEC_POSTFLAGS} --spacing 0.25
-                ${CMAKE_CURRENT_BINARY_DIR}/velocity-sizefield.xml ${prefix})
+                $<TARGET_FILE:pumgen-sizefield> ${MPIEXEC_POSTFLAGS} --spacing 0.25 ${settings}
+                ${prefix})
     string(REPLACE ";" "|" command "${command}")
-    add_test(NAME sizefield.np${ranks}
+    add_test(NAME ${name}
              COMMAND ${CMAKE_COMMAND} -DCOMMAND=${command} -DPREFIX=${prefix}
                      -DEXPECTED=${PUMGEN_TEST_FIXTURES}/velocity-sizefield -DGRIDS=2 -P
                      ${CMAKE_CURRENT_SOURCE_DIR}/RunSizefieldTest.cmake)
-    set_tests_properties(sizefield.np${ranks} PROPERTIES PROCESSORS ${ranks} TIMEOUT 120)
+    set_tests_properties(${name} PROPERTIES PROCESSORS ${ranks} TIMEOUT 120 ENVIRONMENT
+                                            "ASAN_OPTIONS=detect_leaks=0")
+  endfunction()
+  foreach(ranks 1 3)
+    pumgen_add_sizefield_test(sizefield.np${ranks} ${ranks}
+                              ${CMAKE_CURRENT_BINARY_DIR}/velocity-sizefield.xml)
   endforeach()
+  pumgen_add_sizefield_test(sizefield.groups-from-0 1 ${from0}/velocity-sizefield.xml)
 endif()
 if(NOT EASI)
   pumgen_add_test(msh4.tiny.velocity-check-without-easi RANKS 1 SOURCE msh4 INPUT tiny-v41.msh
@@ -324,7 +483,7 @@ pumgen_add_test(msh4.mixed.packed RANKS 1 SOURCE msh4 INPUT mixed-v41.msh ARGS -
 # more ranks than vertices: the ranks without vertices take part in writing the identification
 foreach(input periodic-tiny periodic-tiny-binary)
   pumgen_add_test(msh4.${input}.np9 RANKS 9 SOURCE msh4 INPUT ${input}-v41.msh
-                  REFERENCE periodic-tiny.puml.h5 IDENTIFY)
+                  REFERENCE periodic-tiny.puml.h5 IDENTIFY ARGS --mesh-check=warning)
 endforeach()
 
 # cells of several kinds and orders: the hexahedron and the wedges of order 2, the others linear
@@ -346,6 +505,53 @@ pumgen_add_test(msh4.coarse.vtkhdf.np2 RANKS 2 SOURCE msh4 INPUT coarse-v41.msh
                 REFERENCE coarse-vtkhdf.puml.h5 VTKHDF ARGS --vtkhdf)
 pumgen_add_test(msh4.coarse.vtkhdf.compact.np3 RANKS 3 SOURCE msh4 INPUT coarse-v41.msh
                 REFERENCE coarse-vtkhdf.puml.h5 VTKHDF ARGS --vtkhdf --compactify-datatypes)
+
+# a mesh in five partitions in the netCDF format of older versions of SeisSol, whose vertices the
+# partitions share; with seven ranks, two have no partition
+if(NETCDF)
+  foreach(ranks 1 2 3 7)
+    pumgen_add_test(netcdf.coarse.np${ranks} RANKS ${ranks} SOURCE netcdf INPUT coarse.nc
+                    REFERENCE coarse-netcdf.puml.h5)
+  endforeach()
+
+  # periodic sides, both in the same partition and in different ones
+  foreach(ranks 1 2 3 5)
+    pumgen_add_test(netcdf.periodic.np${ranks} RANKS ${ranks} SOURCE netcdf INPUT periodic.nc
+                    REFERENCE periodic-netcdf.puml.h5 IDENTIFY)
+  endforeach()
+  pumgen_add_test(netcdf.periodic-noranks RANKS 1 SOURCE netcdf INPUT tiny-periodic-noranks.nc
+                  EXPECT_ERROR "the file lacks the variable element_neighbor_ranks")
+  pumgen_add_test(netcdf.periodic-nopartner RANKS 1 SOURCE netcdf
+                  INPUT tiny-periodic-nopartner.nc EXPECT_ERROR "is not the neighbor of its neighbor")
+  pumgen_add_test(netcdf.periodic-turned RANKS 1 SOURCE netcdf INPUT tiny-periodic-turned.nc
+                  EXPECT_ERROR "does not match the side it belongs to")
+  pumgen_add_test(netcdf.periodic-sameindex RANKS 1 SOURCE netcdf
+                  INPUT tiny-periodic-sameindex.nc EXPECT_ERROR "belongs to more than one other side")
+  pumgen_add_test(netcdf.badvertex RANKS 1 SOURCE netcdf INPUT tiny-badvertex.nc
+                  EXPECT_ERROR "has the vertex 100 , but the partition only has 5 vertices")
+else()
+  pumgen_add_test(netcdf.unavailable RANKS 1 SOURCE netcdf INPUT coarse.nc
+                  EXPECT_ERROR "compiled without netCDF , which this source needs.*-DNETCDF=ON")
+endif()
+
+# a periodic mesh in the format of PUMI, which has one file per rank
+if(SCOREC)
+  pumgen_add_test(apf.periodic.np1 RANKS 1 SOURCE apf INPUT periodic-1part-.smb
+                  REFERENCE periodic-apf.puml.h5 IDENTIFY)
+  pumgen_add_test(apf.periodic.np2 RANKS 2 SOURCE apf INPUT periodic-2parts-.smb
+                  REFERENCE periodic-apf.puml.h5 IDENTIFY)
+else()
+  pumgen_add_test(apf.unavailable RANKS 1 SOURCE apf INPUT periodic-1part-.smb
+                  EXPECT_ERROR "compiled without PUMI , which this source needs.*-DSCOREC=ON")
+endif()
+
+# the models of SimModeler
+if(SIMMETRIX AND EXISTS "${SIMMETRIX_INCLUDE_DIR}/SimStandIn.h")
+  include(SimModSuiteTests.cmake)
+elseif(NOT SIMMETRIX)
+  pumgen_add_test(simmodsuite.unavailable RANKS 1 SOURCE simmodsuite INPUT ball.smd
+                  EXPECT_ERROR "compiled without SimModSuite , which this source needs.*-DSIMMETRIX=ON")
+endif()
 
 # PUML reads converted meshes, if a checkout of PUML2 is given which reads meshes of several kinds
 # of cells and walks down from them

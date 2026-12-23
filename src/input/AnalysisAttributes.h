@@ -4,31 +4,22 @@
 #ifndef PUMGEN_SRC_INPUT_ANALYSISATTRIBUTES_H_
 #define PUMGEN_SRC_INPUT_ANALYSISATTRIBUTES_H_
 
-#include "split.h"
-#include "tinyxml2/tinyxml2.h"
-#include "utils/logger.h"
-#include <list>
-#include <string>
-#include <unordered_map>
 #include <vector>
 
-using namespace tinyxml2;
+#include "tinyxml2/tinyxml2.h"
 
-struct faceBoundary {
-  faceBoundary(int faceID, int bcType) : faceID(faceID), bcType(bcType) {};
-  int faceID;
-  int bcType;
+/**
+ * The boundary condition of a face of the model, which is given by its tag.
+ */
+struct FaceBoundary {
+  int face;
+  int condition;
 };
 
-class AnalysisAttributes {
-  public:
-  std::vector<faceBoundary> faceBound;
-  AnalysisAttributes(const char* xmlFilename, int numFaces);
-
-  private:
-  XMLDocument doc;
-  void readXmlFile(const char* xmlFilename);
-  void set_BoundaryConditions();
-};
+/**
+ * Reads the boundary conditions of a mesh attributes document: the faces in the elements
+ * freeSurface, dynamicRupture and absorbing, and in boundaryCondition elements with any tag.
+ */
+std::vector<FaceBoundary> readFaceBoundaries(const tinyxml2::XMLDocument& doc);
 
 #endif // PUMGEN_SRC_INPUT_ANALYSISATTRIBUTES_H_

@@ -7,25 +7,20 @@
 #ifndef PUMGEN_SRC_INPUT_APFNATIVE_H_
 #define PUMGEN_SRC_INPUT_APFNATIVE_H_
 
-#include <apfMDS.h>
-#include <gmi_mesh.h>
-#include <gmi_null.h>
+#include <string>
 
-#include "utils/logger.h"
+#include "mesh/Mesh.h"
 
-#include "MeshInput.h"
+namespace puml {
 
-class ApfNative : public ApfMeshInput {
-  public:
-  ApfNative(const char* mesh, const char* model = 0L) : ApfMeshInput() {
-    if (model)
-      gmi_register_mesh();
-    else {
-      gmi_register_null();
-      model = ".null";
-    }
-    m_mesh = apf::loadMdsMesh(model, mesh);
-  }
-};
+/**
+ * Reads a mesh of tetrahedra in the format of PUMI/APF (.smb), which has to consist of one part per
+ * rank. The groups are in the tag "group" of its cells, the boundary conditions in the tag
+ * "boundary condition" of its faces; the periodic boundaries are given by the matches of its
+ * vertices. Collective among all ranks.
+ */
+Mesh readApf(const std::string& file);
+
+} // namespace puml
 
 #endif // PUMGEN_SRC_INPUT_APFNATIVE_H_

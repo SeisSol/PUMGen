@@ -28,7 +28,6 @@ bool parse(const std::string& file, std::size_t bufferSize, Builder& builder) {
                  std::string(parser.getErrorMessage()).c_str());
     return false;
   }
-  builder.postprocess();
   return true;
 }
 
@@ -43,7 +42,7 @@ template <typename Parser> bool check(const std::string& file) {
                     reference.cellTypes == tiny.cellTypes &&
                     reference.cellOrders == tiny.cellOrders && reference.groups == tiny.groups &&
                     reference.facets == tiny.facets && reference.bcs == tiny.bcs &&
-                    reference.identify == tiny.identify &&
+                    reference.periodic == tiny.periodic &&
                     reference.physicalNames == tiny.physicalNames && !reference.cellTypes.empty();
   std::printf("%s: %s\n", file.c_str(), same ? "ok" : "DIFFERENT");
   return same;

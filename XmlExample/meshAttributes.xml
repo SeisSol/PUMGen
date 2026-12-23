@@ -23,6 +23,8 @@
 <vol_AspectRatio value="6"/>
 <SurfaceMeshing SmoothingLevel="3" SmoothingType="Gradient" DiscreteAngle="1.0" Snap="0"/>
 <VolumeMeshing SmoothingLevel="2" SmoothingType="Laplacian" SetOptimisation="1"/>
+<!-- 1 for cells with straight edges (default), 2 for cells whose edges follow curved faces -->
+<elementOrder value="1"/>
 <MeshRefinementZoneCube value="1000">
     <Center x="0" y="0" z="-10e3"/>
     <HalfWidth x="20e3" y="0" z="0"/>

@@ -1,0 +1,31 @@
+SimModSuite stand-in model
+vertex 1
+vertex 2
+vertex 3
+vertex 4
+edge 1
+edge 2
+edge 3
+edge 4
+edge 5
+edge 6
+face 1
+face 2
+face 3
+face 4
+region 1 0 0 0 1 1 1
+meshing mesh 1
+meshing quadratic 2
+analysis analysis
+boundary absorbing 1
+boundary freeSurface 4
+node 0.0 0.0 0.0
+node 1.0 0.0 0.0
+node 0.0 1.0 0.0
+node 0.0 0.0 1.0
+curve 1 2 0.6 0.6 0.0
+cell 1 0 1 2 3
+facet 1 0 1 2
+facet 2 0 1 3
+facet 3 0 2 3
+facet 4 1 2 3

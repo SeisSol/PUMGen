@@ -3,46 +3,44 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "EasiMeshSize.h"
 
-#include <cassert>
+#include <cstddef>
 #include <limits>
+#include <optional>
 #include <utility>
 
 EasiMeshSize::EasiMeshSize(const VelocityAwareRefinementSettings& refinementSettings,
-                           pGModel simModel, std::unordered_map<pGRegion, int> groupMap)
-    : meshSize(std::make_shared<VelocityAwareMeshSize>(refinementSettings)), simModel(simModel),
-      groupMap(std::move(groupMap)) {}
+                           std::vector<pGRegion> regions)
+    : meshSize(refinementSettings), regions(std::move(regions)) {}
 
-int EasiMeshSize::findGroup(std::array<double, 3> point) {
+std::optional<int> EasiMeshSize::findGroup(std::array<double, 3> point) const {
   // GR_containsPoint can be expensive for large geometry,
   // therefore we bypass it the simple case of one region
-  if (groupMap.size() == 1) {
-    return 1;
+  if (regions.size() == 1) {
+    return FirstGroup;
   }
-  GRIter regionIt = GM_regionIter(simModel);
-  while (pGRegion region = GRIter_next(regionIt)) {
+  for (std::size_t i = 0; i < regions.size(); ++i) {
     // Note: Does not work on discrete regions!
-    if (GR_containsPoint(region, point.data()) > 0) {
-      assert(groupMap.count(region) > 0);
-      return groupMap[region];
+    if (GR_containsPoint(regions[i], point.data()) > 0) {
+      return FirstGroup + static_cast<int>(i);
     }
   }
-  return -1;
+  return std::nullopt;
 }
 
 double EasiMeshSize::getMeshSize(const std::array<double, 3>& point) {
   constexpr double DefaultMeshSize = std::numeric_limits<double>::max();
   const auto [targetedFrequency, bypassFindRegionAndUseGroup] =
-      meshSize->targetedFrequencyAndGroup(point);
+      meshSize.targetedFrequencyAndGroup(point);
   if (targetedFrequency == 0.0) {
     return DefaultMeshSize;
   }
 
-  const int group =
-      bypassFindRegionAndUseGroup != 0 ? bypassFindRegionAndUseGroup : findGroup(point);
+  const auto group =
+      bypassFindRegionAndUseGroup.has_value() ? bypassFindRegionAndUseGroup : findGroup(point);
   // This means the point is slightly outside the geometry
-  if (group <= 0) {
+  if (!group.has_value()) {
     return DefaultMeshSize;
   }
 
-  return meshSize->meshSizes({point}, {group}, {targetedFrequency})[0];
+  return meshSize.meshSizes({point}, {*group}, {targetedFrequency})[0];
 }

@@ -12,6 +12,9 @@
 #include <sstream>
 #include <string>
 
+#include "VelocityAwareMeshSize.h"
+#include "VelocityAwareSettings.h"
+#include "tinyxml2/tinyxml2.h"
 #include "utils/logger.h"
 
 namespace {
@@ -78,10 +81,24 @@ double distance(const std::array<double, 3>& a, const std::array<double, 3>& b) 
                    (a[2] - b[2]) * (a[2] - b[2]));
 }
 
+VelocityAwareRefinementSettings readSettings(const std::string& file) {
+  tinyxml2::XMLDocument doc;
+  if (doc.LoadFile(file.c_str()) != tinyxml2::XML_SUCCESS) {
+    logError() << "Could not read" << file.c_str();
+  }
+  auto settings = readVelocityAwareSettings(doc);
+  if (!settings.isVelocityAwareRefinementOn()) {
+    logError() << "No refinement cuboid in" << file.c_str();
+  }
+  return settings;
+}
+
 } // namespace
 
-void checkVelocityAwareMeshSize(const VelocityAwareMeshSize& meshSize, const CellVertices& cells,
+void checkVelocityAwareMeshSize(const std::string& settingsFile, const puml::CellVertices& cells,
                                 const std::vector<int>& groups, MPI_Comm comm) {
+  const VelocityAwareMeshSize meshSize(readSettings(settingsFile));
+
   RatioStatistics meanEdge;
   RatioStatistics longestEdge;
   std::uint64_t checked = 0;
@@ -90,15 +107,15 @@ void checkVelocityAwareMeshSize(const VelocityAwareMeshSize& meshSize, const Cel
   std::vector<int> cellGroups;
   std::vector<double> frequencies;
   std::vector<std::array<double, 2>> edges;
-  for (std::size_t first = 0; first < cells.numCells(); first += Batch) {
-    const std::size_t count = std::min(Batch, cells.numCells() - first);
+  for (std::size_t first = 0; first < cells.cellCount(); first += Batch) {
+    const std::size_t count = std::min(Batch, cells.cellCount() - first);
     barycenters.resize(count);
     cellGroups.resize(count);
     frequencies.resize(count);
     edges.resize(count);
     for (std::size_t c = 0; c < count; ++c) {
       const auto& shape = puml::shapeOf(cells.type(first + c));
-      const auto vertices = cells(first + c);
+      const auto vertices = cells.coordinates(first + c);
       std::array<double, 3> barycenter{};
       for (std::size_t a = 0; a < shape.vertexCount; ++a) {
         for (int d = 0; d < 3; ++d) {
@@ -130,7 +147,7 @@ void checkVelocityAwareMeshSize(const VelocityAwareMeshSize& meshSize, const Cel
     }
   }
 
-  std::uint64_t total = cells.numCells();
+  std::uint64_t total = cells.cellCount();
   MPI_Allreduce(MPI_IN_PLACE, &checked, 1, MPI_UINT64_T, MPI_SUM, comm);
   MPI_Allreduce(MPI_IN_PLACE, &total, 1, MPI_UINT64_T, MPI_SUM, comm);
   meanEdge.reduce(comm);

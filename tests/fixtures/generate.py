@@ -5,7 +5,7 @@
 """Generate the mesh fixtures and the reference PUML files for the regression tests.
 
 Run from this directory: python3 generate.py
-Requires the gmsh Python API, numpy and h5py. The reference files are computed
+Requires the gmsh Python API, numpy, h5py and netCDF4. The reference files are computed
 from the gmsh model directly, i.e. independently of PUMGen.
 """
 
@@ -15,6 +15,7 @@ import struct
 
 import gmsh
 import h5py
+import netCDF4
 import numpy as np
 
 # local face numbering of a tetrahedron as used by SeisSol
@@ -23,7 +24,7 @@ FACE_NODES = [(1, 0, 2), (0, 1, 3), (1, 2, 3), (2, 0, 3)]
 WIDTH, DEPTH, LAYER = 2.0, 1.0, 0.25
 # OpenCASCADE enlarges bounding boxes slightly, so classify with a generous tolerance
 TOL = 1e-3
-FREE_SURFACE, INTERFACE, ABSORBING = 101, 103, 105
+FREE_SURFACE, INTERFACE, ABSORBING, PERIODIC = 101, 103, 105, 106
 
 
 def boundary_offset(tag):
@@ -164,6 +165,13 @@ def read_msh41_ascii(path):
         else:
             i += 1
     return nodes, cells
+
+
+def order_of_vertices(points):
+    """The order of the vertices where PUMGen joins those of several parts of a mesh: sorted by their
+    coordinates without the last four bits."""
+    rounded = (np.asarray(points, dtype="f8").view("u8") & np.uint64(0xFFFFFFFFFFFFFFF0)).view("f8")
+    return np.lexsort(rounded.T[::-1])
 
 
 def write_high_order_reference(path, mesh_file, linear_reference):
@@ -334,7 +342,7 @@ def generate_coarse():
         f.write(data[: data.index(b"$Elements") + 400])
 
     write_reference("coarse.puml.h5", "coarse-v41.msh")
-    write_reference("coarse-o2.puml.h5", "coarse-o2-v41.msh")
+    write_high_order_reference("coarse-o2.puml.h5", "coarse-o2-v41.msh", "coarse.puml.h5")
 
 
 def generate_periodic():
@@ -385,6 +393,40 @@ def generate_periodic_tiny():
     write_reference("periodic-tiny.puml.h5", "periodic-tiny-v41.msh", periodic=True)
 
 
+def generate_periodic_blocks():
+    """A flat box of two by two blocks which is periodic in x and y. The parts of its sides take turns
+    in being the copy, such that two of its four edges along z are linked to two others each, and
+    the others to none."""
+    gmsh.clear()
+    gmsh.model.add("periodic-blocks")
+    width, height = 0.5, 0.25
+    blocks = [(3, gmsh.model.occ.addBox(x, y, 0, width, width, height)) for x in (0, width) for y in (0, width)]
+    gmsh.model.occ.fragment(blocks[:1], blocks[1:])
+    gmsh.model.occ.synchronize()
+
+    def side(lower, upper):
+        ((_, tag),) = gmsh.model.getEntitiesInBoundingBox(*(x - TOL for x in lower), *(x + TOL for x in upper), 2)
+        return tag
+
+    def make_periodic(copy, original, x, y):
+        gmsh.model.mesh.setPeriodic(2, [copy], [original], [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, 0, 0, 0, 0, 1])
+
+    left = [side((0, y, 0), (0, y + width, height)) for y in (0, width)]
+    right = [side((1, y, 0), (1, y + width, height)) for y in (0, width)]
+    front = [side((x, 0, 0), (x + width, 0, height)) for x in (0, width)]
+    back = [side((x, 1, 0), (x + width, 1, height)) for x in (0, width)]
+    make_periodic(right[0], left[0], 1, 0)
+    make_periodic(left[1], right[1], -1, 0)
+    make_periodic(back[0], front[0], 0, 1)
+    make_periodic(front[1], back[1], 0, -1)
+    gmsh.model.addPhysicalGroup(3, [tag for _, tag in gmsh.model.getEntities(3)], 1)
+    gmsh.model.addPhysicalGroup(2, left + right + front + back, PERIODIC)
+    gmsh.option.setNumber("Mesh.MeshSizeMax", 0.3)
+    gmsh.model.mesh.generate(3)
+    write_mesh("periodic-blocks-v41.msh", 4.1)
+    write_reference("periodic-blocks.puml.h5", "periodic-blocks-v41.msh", periodic=True)
+
+
 TINY_V41 = """$MeshFormat
 4.1 0 8
 $EndMeshFormat
@@ -408,6 +450,39 @@ $Elements
 1 1 1 1
 3 1 4 1
 1 1 2 3 4
+$EndElements
+"""
+
+# the tetrahedron with a fault, which has one of its faces, and a second one without any cell
+TINY_FAULT_V41 = """$MeshFormat
+4.1 0 8
+$EndMeshFormat
+$Entities
+0 0 1 1
+1 0 0 0 1 1 1 1 165 0
+1 0 0 0 1 1 1 1 7 0
+$EndEntities
+$Nodes
+1 5 1 5
+3 1 0 5
+1
+2
+3
+4
+5
+0 0 0
+1 0 0
+0 1 0
+0 0 1
+1 1 1
+$EndNodes
+$Elements
+2 3 1 3
+2 1 2 2
+1 1 3 2
+2 2 3 5
+3 1 4 1
+3 1 2 3 4
 $EndElements
 """
 
@@ -454,6 +529,7 @@ def generate_tiny():
         .replace("1 1 2 3 4\n", "1 1 2 3 5\n"),
         "tiny-duplicate-v41.msh": TINY_V41.replace("1\n2\n3\n4\n", "1\n2\n2\n4\n"),
         "tiny-badnode-v41.msh": TINY_V41.replace("1 1 2 3 4\n", "1 1 2 3 9\n"),
+        "tiny-fault-v41.msh": TINY_FAULT_V41,
         "tiny-v22.msh": TINY_V22,
         "tiny-duplicate-v22.msh": TINY_V22.replace("3 0 1 0", "2 0 1 0"),
         "tiny-badnode-v22.msh": TINY_V22.replace("1 2 3 4\n$EndElements", "1 2 3 9\n$EndElements"),
@@ -474,6 +550,9 @@ def generate_tiny():
         with open(name, "wb") as out:
             out.write(content)
     write_reference("tiny.puml.h5", "tiny-v41.msh")
+    gmsh.clear()
+    gmsh.open("tiny-fault-v41.msh")
+    write_mesh("tiny-fault-binary-v41.msh", 4.1, binary=True)
 
 
 # the faces of the cells in the numbering of PUML, as the specification of the file format has them
@@ -744,6 +823,564 @@ def generate_mixed_high_order():
         out.create_dataset("order", data=np.array([order for _, order in kinds], dtype="u1"))
 
 
+SERENDIPITY_TYPES = {"tet": 11, "hex": 17, "wedge": 18, "pyramid": 19}
+
+
+def local_nodes(element_type):
+    _, _, _, _, coordinates, _ = gmsh.model.mesh.getElementProperties(element_type)
+    return np.array(coordinates).reshape(-1, 3)
+
+
+def cell_edges(kind):
+    """The vertices of the edges of a cell of one kind, in the order gmsh gives their nodes."""
+    nodes = local_nodes(SERENDIPITY_TYPES[kind])
+    count = VERTEX_COUNTS[kind]
+    pairs = list(itertools.combinations(range(count), 2))
+    return [next(p for p in pairs if np.allclose(nodes[list(p)].mean(axis=0), node)) for node in nodes[count:]]
+
+
+def complete_nodes(kind, nodes):
+    """The nodes of a complete cell of order 2 but its vertices, which has the geometry of the cell
+    with the given nodes: its vertices, and one node on every edge."""
+    local = local_nodes(QUADRATIC_TYPES[kind])
+    _, functions, _ = gmsh.model.mesh.getBasisFunctions(SERENDIPITY_TYPES[kind], local.reshape(-1), "Lagrange")
+    values = np.array(functions).reshape(len(local), len(nodes))
+    return (values @ np.array(nodes))[VERTEX_COUNTS[kind] :]
+
+
+class StandInModel:
+    """A model for the stand-in of SimModSuite (tests/simmodsuite), which holds its mesh already.
+
+    points: the coordinates of the vertices
+    middles: the nodes in the middle of the edges which are not straight, by their sorted vertices
+    cells: as (kind, vertices, region), in the order of gmsh
+    facets: the triangles and quadrilaterals on the faces of the model, as (face, vertices)
+    regions: the boxes around the regions, by their tags in the order of the model
+    conditions: the name and the number of the boundary condition of every face, or None
+    corners, edges: how many vertices and edges the model has, whose tags count from 1
+    """
+
+    def __init__(self, points, middles, cells, facets, regions, conditions, corners=0, edges=0):
+        # short numbers, which the file holds exactly
+        self.points = np.round(points, 9) + 0.0
+        self.middles = {edge: np.round(node, 9) + 0.0 for edge, node in middles.items()}
+        self.cells = cells
+        self.facets = facets
+        self.regions = regions
+        self.conditions = conditions
+        self.corners = corners
+        self.edges = edges
+
+    def write(self, path, meshing):
+        """meshing: the order of the elements in every case for the mesh, and the regions which get it"""
+
+        def join(*values):
+            return " ".join(repr(float(v)) if isinstance(v, float) else str(v) for v in values)
+
+        with open(path, "w") as out:
+            out.write("SimModSuite stand-in model\n")
+            for corner in range(1, self.corners + 1):
+                out.write(join("vertex", corner) + "\n")
+            for edge in range(1, self.edges + 1):
+                out.write(join("edge", edge) + "\n")
+            for face in self.conditions:
+                out.write(join("face", face) + "\n")
+            for tag, (lower, upper) in self.regions.items():
+                out.write(join("region", tag, *lower, *upper) + "\n")
+            for name, (order, regions) in meshing.items():
+                out.write(join("meshing", name, order, *regions) + "\n")
+            out.write("analysis analysis\n")
+            for face, condition in self.conditions.items():
+                if condition:
+                    out.write(join("boundary", condition[0], face) + "\n")
+            for point in self.points:
+                out.write(join("node", *point) + "\n")
+            for edge, node in self.middles.items():
+                out.write(join("curve", *edge, *node) + "\n")
+            for _, vertices, region in self.cells:
+                out.write(join("cell", region, *vertices) + "\n")
+            for face, vertices in self.facets:
+                out.write(join("facet", face, *vertices) + "\n")
+
+    def write_reference(self, path, order_regions):
+        """The mesh whose elements are of order 2 in the given regions."""
+        order = order_of_vertices(self.points)
+        number = np.argsort(order)
+        condition_of = {frozenset(v): self.conditions[face][1] for face, v in self.facets if self.conditions[face]}
+        group_of = {tag: i for i, tag in enumerate(self.regions)}
+        mixed = len({kind for kind, _, _ in self.cells}) > 1
+
+        # a cell is of order 2 if one of its edges is, e.g. next to a region of order 2
+        edges = {kind: cell_edges(kind) for kind in VERTEX_COUNTS}
+        quadratic = {
+            frozenset((vertices[a], vertices[b]))
+            for kind, vertices, region in self.cells
+            if region in order_regions
+            for a, b in edges[kind]
+        }
+        high_order = []
+        for kind, vertices, _ in self.cells:
+            nodes = [self.points[v] for v in vertices]
+            pairs = [(vertices[a], vertices[b]) for a, b in edges[kind]]
+            for pair in pairs:
+                straight = (self.points[pair[0]] + self.points[pair[1]]) / 2
+                is_quadratic = frozenset(pair) in quadratic
+                nodes.append(self.middles.get(tuple(sorted(pair)), straight) if is_quadratic else straight)
+            is_quadratic = any(frozenset(pair) in quadratic for pair in pairs)
+            high_order.append(complete_nodes(kind, nodes).reshape(-1) if is_quadratic else np.empty(0))
+
+        faces = np.zeros((len(self.cells), 6), dtype="<i4")
+        for c, (kind, vertices, _) in enumerate(self.cells):
+            for f, face in enumerate(FACES[kind]):
+                faces[c, f] = condition_of.get(frozenset(vertices[v] for v in face), 0)
+        connect = [number[v] for _, vertices, _ in self.cells for v in vertices]
+        with h5py.File(path, "w") as out:
+            if mixed:
+                out.create_dataset("connect", data=np.array(connect, dtype="<u8"))
+                offsets = np.cumsum([0] + [len(vertices) for _, vertices, _ in self.cells])
+                out.create_dataset("connect_offsets", data=offsets.astype("<u8"))
+                types = [VTK_TYPES[kind] for kind, _, _ in self.cells]
+                out.create_dataset("cell_type", data=np.array(types, dtype="u1"))
+                out.create_dataset("boundary", data=faces)
+            else:
+                out.create_dataset("connect", data=np.array(connect, dtype="<u8").reshape(-1, 4))
+                packed = sum(faces[:, f].astype("i4") << (8 * f) for f in range(4))
+                out.create_dataset("boundary", data=packed.astype("<i4"))
+            out.create_dataset("geometry", data=self.points[order].astype("<f8"))
+            out.create_dataset("group", data=np.array([group_of[region] for _, _, region in self.cells], dtype="<i4"))
+            out.create_dataset("geometry_ho", data=np.concatenate(high_order).astype("<f8"))
+            out["geometry_ho"].attrs.create("node-ordering", "gmsh", dtype=h5py.string_dtype("ascii"))
+            offsets = np.cumsum([0] + [len(nodes) for nodes in high_order])
+            out.create_dataset("geometry_ho_offsets", data=offsets.astype("<u8"))
+            out.create_dataset("order", data=np.array([2 if len(nodes) else 1 for nodes in high_order], dtype="u1"))
+
+
+def generate_tetrahedron():
+    """A single cell with one curved edge."""
+    model = StandInModel(
+        np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float),
+        {(1, 2): np.array([0.6, 0.6, 0])},
+        [("tet", [0, 1, 2, 3], 1)],
+        [(1, (0, 1, 2)), (2, (0, 1, 3)), (3, (0, 2, 3)), (4, (1, 2, 3))],
+        {1: ((0, 0, 0), (1, 1, 1))},
+        {1: ("absorbing", 5), 2: None, 3: None, 4: ("freeSurface", 1)},
+        corners=4,
+        edges=6,
+    )
+    model.write("tetrahedron.smd", {"mesh": (1, []), "quadratic": (2, [])})
+    model.write_reference("tetrahedron.puml.h5", [1])
+
+
+def generate_ball():
+    """A ball with a fault at z = 0: tetrahedra whose edges follow the sphere."""
+    gmsh.clear()
+    gmsh.model.add("ball")
+    ball = gmsh.model.occ.addSphere(0, 0, 0, 1)
+    disk = gmsh.model.occ.addDisk(0, 0, 0, 1, 1)
+    gmsh.model.occ.fragment([(3, ball)], [(2, disk)])
+    gmsh.model.occ.synchronize()
+    gmsh.option.setNumber("Mesh.MeshSizeMin", 0.7)
+    gmsh.option.setNumber("Mesh.MeshSizeMax", 0.7)
+    gmsh.model.mesh.generate(3)
+    gmsh.model.mesh.setOrder(2)
+
+    def is_upper(dim, tag):
+        return gmsh.model.occ.getCenterOfMass(dim, tag)[2] > 0
+
+    def elements_of(dim, element_type):
+        for _, tag in gmsh.model.getEntities(dim):
+            _, nodes = gmsh.model.mesh.getElementsByType(element_type, tag)
+            for element in nodes.reshape(-1, {9: 6, 11: 10}[element_type]):
+                yield tag, [int(n) for n in element]
+
+    cells = [("tet", nodes, 1 if is_upper(3, tag) else 2) for tag, nodes in elements_of(3, 11)]
+    facets = []
+    for tag, nodes in elements_of(2, 9):
+        height = gmsh.model.occ.getCenterOfMass(2, tag)[2]
+        facets.append((3 if abs(height) < TOL else 1 if height > 0 else 2, nodes[:3]))
+
+    tags, coordinates, _ = gmsh.model.mesh.getNodes()
+    position = dict(zip((int(t) for t in tags), coordinates.reshape(-1, 3)))
+    vertices = sorted({n for _, nodes, _ in cells for n in nodes[:4]})
+    index = {tag: i for i, tag in enumerate(vertices)}
+    middles = {}
+    for kind, nodes, _ in cells:
+        for (a, b), node in zip(cell_edges(kind), nodes[4:]):
+            straight = (position[nodes[a]] + position[nodes[b]]) / 2
+            if not np.allclose(position[node], straight, atol=1e-9):
+                middles[tuple(sorted((index[nodes[a]], index[nodes[b]])))] = position[node]
+    model = StandInModel(
+        np.array([position[tag] for tag in vertices]),
+        dict(sorted(middles.items())),
+        [(kind, [index[n] for n in nodes[:4]], region) for kind, nodes, region in cells],
+        [(face, [index[n] for n in nodes]) for face, nodes in facets],
+        {1: ((-1, -1, 0), (1, 1, 1)), 2: ((-1, -1, -1), (1, 1, 0))},
+        {1: ("freeSurface", 1), 2: ("absorbing", 5), 3: ("dynamicRupture", 3)},
+    )
+    model.write("ball.smd", {"mesh": (1, []), "quadratic": (2, [])})
+    model.write_reference("ball.puml.h5", [1, 2])
+
+
+def generate_arc():
+    """The mesh of all four kinds of cells, bent such that its edges are curved."""
+
+    def bend(point):
+        x, y, z = point
+        radius = 2 + z + 0.2 * y * (1 - y)
+        return [radius * np.sin(x / 2), y + 0.2 * z * (1 - z), radius * np.cos(x / 2)]
+
+    points, cells = mixed_cells()
+    middles = {}
+    for kind, nodes, _ in cells:
+        for a, b in cell_edges(kind):
+            a, b = sorted((nodes[a], nodes[b]))
+            middles[(a, b)] = bend((np.array(points[a]) + np.array(points[b])) / 2)
+
+    # tags with gaps, as those of a model which has been edited
+    regions = {1: 2, 2: 5, 3: 6, 4: 8}
+    faces = {1: 4, 3: 7, 5: 9}
+    conditions = {4: ("freeSurface", 1), 7: ("BC000000065", 65), 9: ("absorbing", 5), 10: None}
+    boundary = boundary_faces(cells)
+    facets = [(faces[bc_of(face, points)], face) for face in sorted(boundary)]
+    # the face between the hexahedron and the pyramids has no boundary condition
+    hexahedron = {tuple(sorted(cells[0][1][v] for v in face)) for face in FACES["hex"]}
+    facets.extend((10, face) for face in sorted(hexahedron - boundary))
+    # the stand-in needs the boxes for velocity-aware meshing only
+    box = ((-4, -4, -4), (4, 4, 4))
+    model = StandInModel(
+        np.array([bend(point) for point in points]),
+        dict(sorted(middles.items())),
+        [(kind, nodes, regions[group]) for kind, nodes, group in cells],
+        facets,
+        {tag: box for tag in regions.values()},
+        conditions,
+    )
+    model.write("arc.smd", {"mesh": (1, []), "quadratic": (2, []), "partly": (2, [2])})
+    model.write_reference("arc.puml.h5", [2, 5, 6, 8])
+    model.write_reference("arc-partly.puml.h5", [2])
+
+
+def cubes(shape):
+    """A box of the given number of cubes with edges of length 1 in every direction, each of them
+    divided into six tetrahedra around its diagonal, such that opposite sides of the box fit to each
+    other. Returns the points, where the first direction runs fastest, and the cells."""
+    counts = [n + 1 for n in shape]
+    points = [(x, y, z) for z in range(counts[2]) for y in range(counts[1]) for x in range(counts[0])]
+    cells = []
+    for z, y, x in itertools.product(*(range(n) for n in reversed(shape))):
+        for order in itertools.permutations(range(3)):
+            corner = [x, y, z]
+            cell = [points.index(tuple(corner))]
+            for axis in order:
+                corner[axis] += 1
+                cell.append(points.index(tuple(corner)))
+            # an odd permutation turns the cell inside out
+            if np.linalg.det(np.eye(3)[list(order)]) < 0:
+                cell[2], cell[3] = cell[3], cell[2]
+            cells.append(cell)
+    return np.array(points), np.array(cells)
+
+
+def conditions_of(points, cells, condition):
+    """The boundary conditions of the faces of the cells, by a function of the three points of a face."""
+    return np.array([[condition(points[cell[list(face)]]) for face in FACE_NODES] for cell in cells])
+
+
+# the vertices of the sides of a tetrahedron in the netCDF format, in the order in which the
+# orientations of the sides count them, and which face of PUML every side is
+NETCDF_SIDES = [(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)]
+NETCDF_FACES = [0, 1, 3, 2]
+
+
+class NetCdfMesh:
+    """A mesh of tetrahedra in the format of older versions of SeisSol, which is divided into
+    partitions. What it says about the neighbours of the cells has been compared with the files of
+    cube_c, the generator which came with SeisSol.
+
+    conditions: the boundary conditions of every cell in the order of the faces of PUML
+    parts: the partition of every cell
+    identified: for every point, one which stands for all it is the same as in a periodic mesh
+    """
+
+    def __init__(self, points, cells, groups, conditions, parts, identified=None):
+        self.points = np.asarray(points, dtype="f8")
+        self.identified = np.arange(len(self.points)) if identified is None else np.asarray(identified)
+        self.cells = np.asarray(cells)
+        self.groups = np.asarray(groups)
+        self.conditions = np.asarray(conditions)
+        self.parts = np.asarray(parts)
+        self.members = [np.flatnonzero(self.parts == p) for p in range(self.parts.max() + 1)]
+
+    def sides(self):
+        """The cells, with their sides, at every side; one or two. The periodic sides come last."""
+        inner, periodic = {}, {}
+        for c, cell in enumerate(self.cells):
+            for s, side in enumerate(NETCDF_SIDES):
+                vertices = cell[list(side)]
+                if self.conditions[c, NETCDF_FACES[s]] == 6:
+                    periodic.setdefault(frozenset(self.identified[vertices]), []).append((c, s))
+                else:
+                    inner.setdefault(frozenset(vertices), []).append((c, s))
+        assert all(len(cells) <= 2 for cells in inner.values())
+        assert all(len(cells) == 2 for cells in periodic.values())
+        return list(inner.values()), list(periodic.values())
+
+    def write(self, path, omit=(), change=None):
+        """omit: variables to leave out; change: a function which changes the values in the file"""
+        parts = len(self.members)
+        cells = max(len(members) for members in self.members)
+        local = np.concatenate([np.arange(len(members)) for members in self.members])
+        local[np.concatenate(self.members)] = local.copy()
+        values = {
+            name: np.zeros((parts, cells, 4), dtype="i4")
+            for name in ("vertices", "neighbors", "boundaries", "neighbor_sides", "side_orientations",
+                         "neighbor_ranks", "mpi_indices")
+        }
+        groups = np.zeros((parts, cells), dtype="i4")
+        vertices = [np.unique(self.cells[members]) for members in self.members]
+        coordinates = np.zeros((parts, max(len(v) for v in vertices), 3))
+        for p, members in enumerate(self.members):
+            values["vertices"][p, : len(members)] = np.searchsorted(vertices[p], self.cells[members])
+            values["boundaries"][p, : len(members)] = self.conditions[members][:, NETCDF_FACES]
+            groups[p, : len(members)] = self.groups[members]
+            coordinates[p, : len(vertices[p])] = self.points[vertices[p]]
+
+        # the sides between two partitions are numbered in both of them alike, those which are periodic
+        # by themselves
+        for sides in self.sides():
+            exchanged = {}
+            for side in sides:
+                for (c, s), (d, t) in itertools.permutations(side) if len(side) == 2 else [side * 2]:
+                    here, there = (self.parts[c], local[c], s), self.parts[d]
+                    values["neighbor_ranks"][here] = there
+                    # no neighbour in this partition: the number of its cells
+                    values["neighbors"][here] = local[d] if d != c and here[0] == there else len(self.members[here[0]])
+                    if d != c:
+                        values["neighbor_sides"][here] = t
+                        theirs = list(self.identified[self.cells[d][list(NETCDF_SIDES[t])]])
+                        first = self.identified[self.cells[c][NETCDF_SIDES[s][0]]]
+                        values["side_orientations"][here] = theirs.index(first)
+                    if here[0] != there:
+                        pair = exchanged.setdefault((min(here[0], there), max(here[0], there)), {})
+                        values["mpi_indices"][here] = pair.setdefault(frozenset(side), len(pair))
+        if change:
+            change(values)
+
+        with netCDF4.Dataset(path, "w", format="NETCDF4") as out:
+            out.createDimension("dimension", 3)
+            out.createDimension("partitions", parts)
+            out.createDimension("elements", cells)
+            out.createDimension("element_sides", 4)
+            out.createDimension("element_vertices_dim", 4)
+            out.createDimension("vertices", coordinates.shape[1])
+            out.createVariable("element_size", "i4", ("partitions",))[:] = [len(m) for m in self.members]
+            for name, data in values.items():
+                if name not in omit:
+                    last = "element_vertices_dim" if name == "vertices" else "element_sides"
+                    out.createVariable(f"element_{name}", "i4", ("partitions", "elements", last))[:] = data
+            out.createVariable("element_group", "i4", ("partitions", "elements"))[:] = groups
+            out.createVariable("vertex_size", "i4", ("partitions",))[:] = [len(v) for v in vertices]
+            out.createVariable("vertex_coordinates", "f8", ("partitions", "vertices", "dimension"))[:] = coordinates
+
+    def write_reference(self, path):
+        order = order_of_vertices(self.points)
+        cells = np.concatenate(self.members)
+        with h5py.File(path, "w") as out:
+            out.create_dataset("connect", data=np.argsort(order)[self.cells[cells]].astype("<u8"))
+            out.create_dataset("geometry", data=self.points[order].astype("<f8"))
+            out.create_dataset("group", data=self.groups[cells].astype("<i4"))
+            packed = (self.conditions[cells] << np.array([0, 8, 16, 24])).sum(axis=1)
+            out.create_dataset("boundary", data=packed.astype("<i4"))
+            if (self.conditions == 6).any():
+                classes = list(self.identified[order])
+                identify = np.array([classes.index(representative) for representative in classes])
+                out.create_dataset("identify", data=identify.astype("<u8"))
+
+
+def generate_netcdf():
+    """The coarse mesh, in five partitions of different sizes."""
+    gmsh.clear()
+    gmsh.open("coarse-v41.msh")
+    points, cells, groups, boundary = reference_data()
+    conditions = (boundary[:, None] >> np.array([0, 8, 16, 24])) & 0xFF
+    parts = np.digitize(points[cells][:, :, 0].mean(axis=1), [0.35, 0.95, 1.25, 1.7])
+    mesh = NetCdfMesh(points, cells, groups, conditions, parts)
+    print("netCDF: cells per partition:", [len(members) for members in mesh.members])
+    mesh.write("coarse.nc")
+    mesh.write_reference("coarse-netcdf.puml.h5")
+
+
+def periodic_box(shape, directions, parts):
+    """A box of cubes which is periodic in some directions, with a free surface on top and an
+    absorbing boundary elsewhere.
+
+    parts: the partition of a cell, by its centre
+    """
+    points, cells = cubes(shape)
+
+    def condition(face):
+        for axis in range(3):
+            if (face[:, axis] == 0).all() or (face[:, axis] == shape[axis]).all():
+                return 6 if axis in directions else 1 if (face[:, 2] == shape[2]).all() else 5
+        return 0
+
+    # the points at the end of a periodic direction are those at its beginning
+    wrapped = points.copy()
+    for axis in directions:
+        wrapped[points[:, axis] == shape[axis], axis] = 0
+    identified = [points.tolist().index(point) for point in wrapped.tolist()]
+    centres = points[cells].mean(axis=1)
+    groups = np.where(centres[:, 2] < 1, 2, 1)
+    return NetCdfMesh(points, cells, groups, conditions_of(points, cells, condition), [parts(*x) for x in centres],
+                      identified)
+
+
+def generate_netcdf_periodic():
+    """A mesh with periodic sides in the same partition, and in two others which also have a common
+    inner boundary; and small ones whose periodic sides do not fit together."""
+    mesh = periodic_box((3, 3, 2), (0, 1), lambda x, y, z: (0, 1 if x < 1 else 2, 3)[int(y)])
+    print("netCDF, periodic: cells per partition:", [len(members) for members in mesh.members])
+    mesh.write("periodic.nc")
+    mesh.write_reference("periodic-netcdf.puml.h5")
+
+    # two pairs of periodic sides, both between the two partitions
+    small = periodic_box((1, 1, 1), (0,), lambda x, y, z: int(x > 0.5))
+
+    def no_partner(values):
+        values["boundaries"][tuple(np.argwhere(values["boundaries"] == 6)[0])] = 5
+
+    def turned(values):
+        orientations = values["side_orientations"]
+        orientations[values["boundaries"] == 6] = (orientations[values["boundaries"] == 6] + 1) % 3
+
+    def same_index(values):
+        values["mpi_indices"][values["boundaries"] == 6] = 0
+
+    def bad_vertex(values):
+        values["vertices"][1, 0, 3] = 100
+
+    small.write("tiny-periodic-noranks.nc", omit=("neighbor_ranks",))
+    small.write("tiny-periodic-nopartner.nc", change=no_partner)
+    small.write("tiny-periodic-turned.nc", change=turned)
+    small.write("tiny-periodic-sameindex.nc", change=same_index)
+    small.write("tiny-badvertex.nc", change=bad_vertex)
+
+
+class ApfPart:
+    """The entities of a part of a mesh for PUMI: vertices, edges, triangles and tetrahedra, each
+    given by its vertices, which are sorted but for the tetrahedra."""
+
+    def __init__(self, cells):
+        self.members = [sorted({e for cell in cells for e in entities_of(cell, d)}) for d in range(3)] + [cells]
+        self.numbers = [{e: i for i, e in enumerate(members)} for members in self.members]
+
+
+def entities_of(vertices, dimension):
+    """The vertices, edges or triangles of a triangle or tetrahedron, in the order of PUMI."""
+    corners = {0: [(0,), (1,), (2,), (3,)], 1: [(0, 1), (1, 2), (0, 2), (0, 3), (1, 3), (2, 3)],
+               2: [(0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3)]}[dimension]
+    return [tuple(sorted(vertices[i] for i in corner)) for corner in corners if max(corner) < len(vertices)]
+
+
+def write_apf(prefix, mesh, parts):
+    """Writes a periodic mesh of tetrahedra in the format of PUMI, one file per part.
+
+    mesh: a mesh as for the netCDF format
+    parts: the part of every cell
+    """
+    cells = [tuple(int(v) for v in cell) for cell in mesh.cells]
+    pieces = [ApfPart([cell for cell, part in zip(cells, parts) if part == p]) for p in range(max(parts) + 1)]
+    conditions = {face: int(condition) for cell, values in zip(cells, mesh.conditions)
+                  for face, condition in zip(entities_of(cell, 2), values) if condition}
+    # the entities on the boundary, and those of them which are the same ones in the periodic mesh
+    boundary = {e for face in conditions for d in range(3) for e in entities_of(face, d)}
+    copies = [{} for _ in range(3)]
+    for e in sorted(boundary):
+        copies[len(e) - 1].setdefault(frozenset(int(mesh.identified[v]) for v in e), []).append(e)
+
+    def links(d, p, pairs):
+        """What a part has in common with the others: a list of the peers, the numbers of their common
+        entities, and these, in the same order for both. Two entities of the same part are in the
+        lists of the part itself and of a peer behind the last part."""
+        lists = {}
+        here = pieces[p].numbers[d]
+        for q, piece in enumerate(pieces):
+            there = piece.numbers[d]
+            if q == p:
+                local = [(here[a], here[b]) for a, b in pairs if a in here and b in here and here[a] < here[b]]
+                lists[p] = [a for a, _ in local]
+                lists[len(pieces)] = [b for _, b in local]
+            elif p < q:
+                lists[q] = [here[a] for a, b in pairs if a in here and b in there]
+            else:
+                lists[q] = [here[b] for a, b in pairs if a in there and b in here]
+        peers = sorted(q for q in lists if lists[q])
+        return [len(peers), *peers, *(len(lists[q]) for q in peers), *(e for q in peers for e in lists[q])]
+
+    for p, piece in enumerate(pieces):
+        with open(f"{prefix}{p}.smb", "wb") as out:
+
+            def integers(values):
+                out.write(np.asarray(values, dtype=">u4").tobytes())
+
+            def reals(values):
+                out.write(np.asarray(values, dtype=">f8").tobytes())
+
+            vertices, edges, faces, own = piece.members
+            # version 4 of the format, whose cells may have four other types: quadrilaterals,
+            # hexahedra, wedges and pyramids, which lie between the triangles and the tetrahedra
+            integers([0, 4, 3, len(pieces)])
+            integers([len(vertices), len(edges), len(faces), 0, 0, 0, 0, len(own)])
+            integers([piece.numbers[0][v] for e in edges for v in entities_of(e, 0)])
+            integers([piece.numbers[1][e] for face in faces for e in entities_of(face, 1)])
+            integers([piece.numbers[2][face] for cell in own for face in entities_of(cell, 2)])
+            reals(mesh.points[[v for v, in vertices]])
+            reals(np.zeros((len(vertices), 2)))
+            integers(links(0, p, [(v, v) for v in sorted({v for other in pieces for v in other.members[0]})]))
+            # the entity of the model everything belongs to: a number and the dimension
+            integers([x for members in piece.members for e in members for x in (0, 2 if e in boundary else 3)])
+
+            # two tags of an integer each: of the cells and of the faces with a boundary condition
+            integers([2])
+            for name in (b"group", b"boundary condition"):
+                integers([0, 1])
+                out.write(name + b"\0")
+            tagged = [face for face in faces if face in conditions]
+            integers([0, 0, 0, 0, 0, len(tagged)])
+            integers([piece.numbers[2][face] for face in tagged] + [conditions[face] for face in tagged])
+            integers([0, 0] * 4 + [len(own), 0])
+            integers([*range(len(own)), *mesh.groups[np.equal(parts, p)]])
+
+            for d in range(3):
+                integers(links(d, p, [pair for same in copies[d].values() for pair in itertools.permutations(same, 2)]))
+            integers([0] * 5)
+
+
+def generate_apf():
+    """A periodic mesh in the format of PUMI, in one part and in two."""
+    box = periodic_box((3, 3, 1), (0, 1), lambda x, y, z: int(x > 1))
+    # PUMGen writes the cells of one part after the other, and in the same way the vertices, where
+    # one which several parts have belongs to the part with the fewest cells, here the first one
+    cells = np.argsort(box.parts, kind="stable")
+    owner = [int(v not in box.cells[box.parts == 0]) for v in range(len(box.points))]
+    vertices = np.argsort(owner, kind="stable")
+    number = np.argsort(vertices)
+    first = {}
+    for v in vertices:
+        first.setdefault(box.identified[v], number[v])
+    mesh = NetCdfMesh(box.points[vertices], number[box.cells[cells]], box.groups[cells], box.conditions[cells],
+                      box.parts[cells], [first[box.identified[v]] for v in vertices])
+    write_apf("periodic-1part-", mesh, np.zeros(len(cells), dtype=int))
+    write_apf("periodic-2parts-", mesh, mesh.parts)
+    with h5py.File("periodic-apf.puml.h5", "w") as out:
+        out.create_dataset("connect", data=mesh.cells.astype("<u8"))
+        out.create_dataset("geometry", data=mesh.points.astype("<f8"))
+        out.create_dataset("group", data=mesh.groups.astype("<i4"))
+        packed = (mesh.conditions << np.array([0, 8, 16, 24])).sum(axis=1)
+        out.create_dataset("boundary", data=packed.astype("<i4"))
+        out.create_dataset("identify", data=mesh.identified.astype("<u8"))
+
+
 def write_vtkhdf_reference(path, linear_reference):
     """Reference of the VTKHDF view of a mesh of tetrahedra: its datasets and the view's cells."""
     with h5py.File(linear_reference, "r") as linear, h5py.File(path, "w") as out:
@@ -765,9 +1402,16 @@ def main():
     write_vtkhdf_reference("coarse-vtkhdf.puml.h5", "coarse.puml.h5")
     generate_periodic()
     generate_periodic_tiny()
+    generate_periodic_blocks()
     generate_tiny()
     generate_mixed()
     generate_mixed_high_order()
+    generate_tetrahedron()
+    generate_ball()
+    generate_arc()
+    generate_netcdf()
+    generate_netcdf_periodic()
+    generate_apf()
     gmsh.finalize()
 
 

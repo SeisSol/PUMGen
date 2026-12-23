@@ -7,10 +7,12 @@
 #include <cstdint>
 #include <vector>
 
-#include "helper/BoundaryFormat.h"
 #include "mesh/CellType.h"
+#include "output/BoundaryFormat.h"
 
+using puml::boundariesPerFace;
 using puml::CellType;
+using puml::packBoundaries;
 
 TEST_CASE("Boundary conditions are packed with 8 bits per face (i32)") {
   CHECK(packBoundaries({1, 3, 5, 255}, {CellType::Tetrahedron}, 8)[0] == 0xFF050301ULL);
