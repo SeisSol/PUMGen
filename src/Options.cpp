@@ -120,7 +120,10 @@ puml::hdf5::StorageSettings storageSettings(utils::Args& args) {
 
 /** The name of the mesh file, unless the user gives one: that of the input with another ending */
 std::string defaultOutput(const std::string& input) {
-  return input.substr(0, input.find_last_of('.')) + ".puml.h5";
+  // a dot may also belong to a directory
+  const auto last = input.find_last_of("./");
+  const bool hasEnding = last != std::string::npos && input[last] == '.';
+  return (hasEnding ? input.substr(0, last) : input) + ".puml.h5";
 }
 
 } // namespace

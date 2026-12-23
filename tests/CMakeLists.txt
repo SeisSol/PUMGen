@@ -14,10 +14,12 @@ file(MAKE_DIRECTORY ${PUMGEN_TEST_OUTPUT})
 # pumgen_add_test(<name> RANKS <n> SOURCE <source> INPUT <fixture>
 #                 [REFERENCE <fixture> [TOLERANCE <tolerance>] [IDENTIFY] [HIGHORDER] [MIXED] [VTKHDF]]
 #                 [EXPECT_OUTPUT <regex>] [EXPECT_ERROR <regex>] [EXPECT_TEXTS <text>...]
-#                 [REJECT_OUTPUT <regex>] [OUTPUT <file>] [EXPECT_XDMF <regex>]
+#                 [REJECT_OUTPUT <regex>] [OUTPUT <file> [DEFAULT_OUTPUT]] [EXPECT_XDMF <regex>]
 #                 [ARGS <argument>...] [ENVIRONMENT <variable>=<value>...])
+#
+# With DEFAULT_OUTPUT, pumgen itself has to choose the name of the output.
 function(pumgen_add_test name)
-  cmake_parse_arguments(PARSE_ARGV 1 TEST "IDENTIFY;HIGHORDER;MIXED;VTKHDF"
+  cmake_parse_arguments(PARSE_ARGV 1 TEST "IDENTIFY;HIGHORDER;MIXED;VTKHDF;DEFAULT_OUTPUT"
                         "RANKS;SOURCE;INPUT;OUTPUT;REFERENCE;TOLERANCE;EXPECT_OUTPUT;REJECT_OUTPUT;EXPECT_ERROR;EXPECT_XDMF"
                         "ARGS;EXPECT_TEXTS;ENVIRONMENT")
   set(output ${PUMGEN_TEST_OUTPUT}/${name}.puml.h5)
@@ -41,7 +43,10 @@ function(pumgen_add_test name)
   if(NOT IS_ABSOLUTE ${input})
     set(input ${PUMGEN_TEST_FIXTURES}/${input})
   endif()
-  list(APPEND command -s ${TEST_SOURCE} ${TEST_ARGS} ${input} ${output})
+  list(APPEND command -s ${TEST_SOURCE} ${TEST_ARGS} ${input})
+  if(NOT TEST_DEFAULT_OUTPUT)
+    list(APPEND command ${output})
+  endif()
   string(REPLACE ";" "|" command "${command}")
 
   set(script_args -DCOMMAND=${command} -DOUTPUT=${output})
@@ -319,6 +324,16 @@ pumgen_add_test(
 file(MAKE_DIRECTORY ${PUMGEN_TEST_OUTPUT}/directory.h5)
 pumgen_add_test(msh4.tiny.xdmf-path RANKS 1 SOURCE msh4 INPUT tiny-v41.msh
                 OUTPUT ${PUMGEN_TEST_OUTPUT}/directory.h5/tiny.puml.h5 EXPECT_XDMF "tiny.puml.h5:/connect")
+
+# the output beside the input, whose ending it replaces, if there is one
+foreach(input with-ending.msh without-ending)
+  string(REPLACE ".msh" "" name ${input})
+  configure_file(fixtures/tiny-v41.msh ${PUMGEN_TEST_OUTPUT}/directory.v41/${input} COPYONLY)
+  pumgen_add_test(msh4.tiny.default-output.${name} RANKS 1 SOURCE msh4
+                  INPUT ${PUMGEN_TEST_OUTPUT}/directory.v41/${input}
+                  OUTPUT ${PUMGEN_TEST_OUTPUT}/directory.v41/${name}.puml.h5 DEFAULT_OUTPUT
+                  REFERENCE tiny.puml.h5)
+endforeach()
 
 # a face of the surface mesh given twice
 pumgen_add_test(msh2.tiny-duplicateface RANKS 1 SOURCE msh2 INPUT tiny-duplicateface-v22.msh
