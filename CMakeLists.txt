@@ -12,6 +12,9 @@ option(SIMMETRIX "Use simmetrix libraries" OFF)
 option(EASI "Build the velocity-aware sizing with easi (always on with SIMMETRIX)" OFF)
 set(SIMMETRIX_ROOT "" CACHE STRING "Root directory of simmetrix dev files")
 set(SIM_MPI "" CACHE STRING "MPI version used by simmetrix")
+set(SIM_RLM "AUTO" CACHE STRING
+    "Compile for licenses of the license manager RLM, with the library SimLicense (AUTO: if found)")
+set_property(CACHE SIM_RLM PROPERTY STRINGS "AUTO" "ON" "OFF")
 option(NETCDF "Use netcdf" OFF)
 option(PARASOLID "enable support for parasolid files" OFF)
 option(SCOREC "Use PUMI/APF" OFF)
@@ -97,7 +100,8 @@ target_compile_definitions(pumgen-core PUBLIC PARALLEL)
 
 if (SCOREC)
   find_package(APF REQUIRED)
-  target_include_directories(pumgen-core PUBLIC ${APF_INCLUDE_DIR})
+  target_sources(pumgen-core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/input/ApfNative.cpp)
+  target_include_directories(pumgen-core PRIVATE ${APF_INCLUDE_DIR})
   target_link_libraries(pumgen-core PUBLIC ${APF_LIBRARIES})
   target_compile_definitions(pumgen-core PUBLIC USE_SCOREC)
 endif()
@@ -106,29 +110,67 @@ add_library(tinyxml2 submodules/tinyxml2/tinyxml2.cpp)
 target_link_libraries(pumgen-core PUBLIC tinyxml2)
 
 if (SIMMETRIX)
-    find_package(SIMMETRIX REQUIRED)
+  find_package(SIMMETRIX REQUIRED)
 
-    target_sources(pumgen-core PRIVATE
-      ${CMAKE_CURRENT_SOURCE_DIR}/src/input/AnalysisAttributes.cpp
-      ${CMAKE_CURRENT_SOURCE_DIR}/src/input/EasiMeshSize.cpp
-      ${CMAKE_CURRENT_SOURCE_DIR}/src/input/MeshAttributes.cpp
-      ${CMAKE_CURRENT_SOURCE_DIR}/src/input/split.cpp
-    )
-    target_compile_definitions(pumgen-core PUBLIC USE_SIMMOD)
-    if(${SIM_MAJOR_VER} LESS 11)
-      target_compile_definitions(pumgen-core PUBLIC BEFORE_SIM_11)
+  target_sources(pumgen-core PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/input/AnalysisAttributes.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/input/BoundaryName.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/input/EasiMeshSize.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/input/MeshAttributes.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/input/SimModSuite.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/input/XmlValues.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/input/simmodsuite/Cases.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/input/simmodsuite/MeshExtraction.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/input/simmodsuite/Session.cpp
+  )
+  target_link_libraries(pumgen-core PUBLIC SIMMETRIX::SIMMETRIX)
+  target_compile_definitions(pumgen-core PUBLIC USE_SIMMOD)
+
+  # what differs between the versions, see src/input/simmodsuite/Api.h
+  target_compile_definitions(pumgen-core PRIVATE SIMMOD_VERSION="${SIMMETRIX_VERSION}")
+  foreach(version 11 15 18 2024)
+    if(SIM_MAJOR_VER LESS version)
+      target_compile_definitions(pumgen-core PRIVATE BEFORE_SIM_${version})
     endif()
-    if(${SIM_MAJOR_VER} LESS 15)
-      target_compile_definitions(pumgen-core PUBLIC BEFORE_SIM_15)
+  endforeach()
+
+  # Old license files and those for RLM are read by different functions, of which the ones for RLM
+  # are in a library of their own. The license itself is only needed to run PUMGen.
+  if(SIM_RLM STREQUAL "AUTO")
+    set(SIMMOD_RLM_LICENSE ${SIMMETRIX_LICENSE_FOUND})
+  else()
+    set(SIMMOD_RLM_LICENSE ${SIM_RLM})
+  endif()
+  if(SIMMOD_RLM_LICENSE AND NOT SIMMETRIX_LICENSE_FOUND)
+    message(FATAL_ERROR "SIM_RLM=${SIM_RLM} needs SimLicense.h and libSimLicense, which Simmetrix "
+      "provides as a download of its own (simlicense). Unpack it into the directory of SimModSuite.")
+  endif()
+  if(SIMMOD_RLM_LICENSE)
+    message(STATUS "Licenses for SimModSuite: RLM")
+    target_compile_definitions(pumgen-core PRIVATE SIMMOD_RLM_LICENSE)
+  else()
+    message(STATUS "Licenses for SimModSuite: license files without RLM")
+    if(SIM_RLM STREQUAL "AUTO")
+      message(WARNING "SimModSuite has been installed without SimLicense. From 2027 on, Simmetrix "
+        "only issues licenses for RLM, which need it (see README.md).")
     endif()
-    if(${SIM_MAJOR_VER} LESS 18)
-      target_compile_definitions(pumgen-core PUBLIC BEFORE_SIM_18)
-    endif()
-    if(${SIM_MAJOR_VER} LESS 2024)
-      target_compile_definitions(pumgen-core PUBLIC BEFORE_SIM_2024)
-    endif()
-    target_include_directories(pumgen-core PUBLIC ${SIMMETRIX_INCLUDE_DIR})
-    target_link_libraries(pumgen-core PUBLIC ${SIMMETRIX_LIBRARIES})
+  endif()
+
+  include(CheckCXXSourceCompiles)
+  set(CMAKE_REQUIRED_LIBRARIES SIMMETRIX::SIMMETRIX MPI::MPI_CXX)
+  check_cxx_source_compiles("
+    #include <mpi.h>
+    #include <MeshSim.h>
+    int main(int argc, char**) {
+      if (argc > 1) {
+        MS_setMeshOrder(MS_newMeshCase(nullptr), 2);
+      }
+      return 0;
+    }" SIM_HAS_MESH_ORDER)
+  unset(CMAKE_REQUIRED_LIBRARIES)
+  if(SIM_HAS_MESH_ORDER)
+    target_compile_definitions(pumgen-core PRIVATE SIMMOD_MESH_ORDER)
+  endif()
 endif()
 
 function(cast_log_level_to_int log_level_str log_level_int)
@@ -172,7 +214,7 @@ if (EASI)
   set_target_properties(pumgen-sizefield PROPERTIES INSTALL_RPATH "${INSTALL_RPATH}")
   install(TARGETS pumgen-sizefield RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
-if(SIMMETRIX)
+if(SIMMETRIX AND SIM_PS_KRNL_LIB_DIR)
   set(INSTALL_RPATH "${SIM_PS_KRNL_LIB_DIR}:${INSTALL_RPATH}")
 endif()
 add_executable(pumgen ${CMAKE_CURRENT_SOURCE_DIR}/src/pumgen.cpp)

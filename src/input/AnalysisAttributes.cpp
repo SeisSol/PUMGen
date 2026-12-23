@@ -3,61 +3,26 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "AnalysisAttributes.h"
 
-AnalysisAttributes::AnalysisAttributes(const char* xmlFilename, int numFaces) {
-  readXmlFile(xmlFilename);
-  faceBound.reserve(numFaces);
-  set_BoundaryConditions();
-}
+#include "BoundaryName.h"
+#include "XmlValues.h"
 
-void AnalysisAttributes::readXmlFile(const char* xmlFilename) {
-  if (doc.LoadFile(xmlFilename) != XML_SUCCESS) {
-    logError() << "Unable to open or to parse file" << xmlFilename;
-  }
-}
+std::vector<FaceBoundary> readFaceBoundaries(const tinyxml2::XMLDocument& doc) {
+  std::vector<FaceBoundary> boundaries;
+  const auto add = [&](const tinyxml2::XMLElement& element, int condition) {
+    for (const int face : xml::integers(element)) {
+      boundaries.push_back({face, condition});
+    }
+  };
 
-void AnalysisAttributes::set_BoundaryConditions() {
-  std::string line, sval;
-  XMLElement* pRoot;
-  XMLElement* child;
-  pRoot = doc.FirstChildElement("freeSurface");
-  if (pRoot) {
-    std::vector<std::string> tokens;
-    line = pRoot->GetText();
-    split(tokens, line, ',');
-    for (int i = 0; i < tokens.size(); i++) {
-      faceBound.emplace_back(faceBoundary(std::atoi(tokens[i].c_str()) - 1, 1));
+  for (const auto& [name, condition] : NamedBoundaryConditions) {
+    if (const auto* element = doc.FirstChildElement(name)) {
+      add(*element, condition);
     }
   }
-  pRoot = doc.FirstChildElement("dynamicRupture");
-  if (pRoot) {
-    std::vector<std::string> tokens;
-    line = pRoot->GetText();
-    split(tokens, line, ',');
-    for (int i = 0; i < tokens.size(); i++) {
-      faceBound.emplace_back(faceBoundary(std::atoi(tokens[i].c_str()) - 1, 3));
-    }
+  // more general way of defining boundary conditions
+  for (const auto* element = doc.FirstChildElement("boundaryCondition"); element != nullptr;
+       element = element->NextSiblingElement("boundaryCondition")) {
+    add(*element, xml::integer(*element, "tag"));
   }
-  pRoot = doc.FirstChildElement("absorbing");
-  if (pRoot) {
-    std::vector<std::string> tokens;
-    line = pRoot->GetText();
-    split(tokens, line, ',');
-    for (int i = 0; i < tokens.size(); i++) {
-      faceBound.emplace_back(faceBoundary(std::atoi(tokens[i].c_str()) - 1, 5));
-    }
-  }
-  // more general way of defining boundaryCondition
-  child = doc.FirstChildElement("boundaryCondition");
-  if (child) {
-    for (child; child; child = child->NextSiblingElement("boundaryCondition")) {
-      sval = child->Attribute("tag");
-      int faultTag = atoi(sval.c_str());
-      std::vector<std::string> tokens;
-      line = child->GetText();
-      split(tokens, line, ',');
-      for (int i = 0; i < tokens.size(); i++) {
-        faceBound.emplace_back(faceBoundary(std::atoi(tokens[i].c_str()) - 1, faultTag));
-      }
-    }
-  }
+  return boundaries;
 }

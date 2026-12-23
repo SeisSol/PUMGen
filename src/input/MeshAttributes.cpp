@@ -3,212 +3,142 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "MeshAttributes.h"
 
-MeshAttributes::MeshAttributes()
-    : lpair_lVertexId_MSize(), lpair_lEdgeId_MSize(), lpair_lFaceId_MSize(),
-      lpair_lRegionId_MSize() {}
+#include <string>
+#include <utility>
 
-MeshAttributes::MeshAttributes(const char* xmlFilename) { init(xmlFilename); }
+#include "XmlValues.h"
+#include "utils/logger.h"
 
-void MeshAttributes::init(const char* xmlFilename) {
-  readXmlFile(xmlFilename);
-  set_MeshRefinementZoneCube();
-  set_SurfaceMeshingAttributes();
-  set_VolumeMeshingAttributes();
-  set_UseDiscreteMesh();
-  set_NoMesh();
-  set_vertexMSize();
-  set_edgeMSize();
-  set_surfaceMSize();
-  set_MeshSizePropagation();
-  set_regionMSize();
-  set_global_mesh_attributes();
-  set_velocity_aware_meshing();
-}
+using tinyxml2::XMLDocument;
+using tinyxml2::XMLElement;
 
-void MeshAttributes::readXmlFile(const char* xmlFilename) {
-  if (doc.LoadFile(xmlFilename) != XML_SUCCESS) {
-    logError() << "Unable to open or to parse file" << xmlFilename;
+namespace {
+
+/**
+ * Calls the function for every top-level element with the given name.
+ */
+template <typename Function>
+void forEachElement(const XMLDocument& doc, const char* name, Function&& function) {
+  for (const auto* element = doc.FirstChildElement(name); element != nullptr;
+       element = element->NextSiblingElement(name)) {
+    function(*element);
   }
 }
 
-void MeshAttributes::set_MeshRefinementZoneCube() {
-  for (auto child = doc.FirstChildElement("MeshRefinementZoneCube"); child;
-       child = child->NextSiblingElement("MeshRefinementZoneCube")) {
-    Cube mycube;
-    mycube.CubeMSize = std::atof(child->Attribute("value"));
-    for (char i = 0; i < 3; i++) {
-      char xyz[] = {static_cast<char>('x' + i), '\0'};
-      update_attribute_from_xml(*child, "Center", xyz, mycube.CubeCenter[i]);
-      update_attribute_from_xml(*child, "HalfWidth", xyz, mycube.CubeWidth[i]);
-      update_attribute_from_xml(*child, "HalfHeight", xyz, mycube.CubeHeight[i]);
-      update_attribute_from_xml(*child, "HalfDepth", xyz, mycube.CubeDepth[i]);
-    }
-    lCube.push_back(mycube);
+MeshAttributes::SmoothingType smoothingType(const XMLElement& element) {
+  const auto type = xml::text(element, "SmoothingType");
+  if (type != "Laplacian" && type != "Gradient") {
+    logError() << "Unrecognised SmoothingType" << type << "of" << element.Name()
+               << "(Laplacian or Gradient)";
+  }
+  return type == "Laplacian" ? MeshAttributes::SmoothingType::Laplacian
+                             : MeshAttributes::SmoothingType::Gradient;
+}
+
+void readSurfaceMeshing(const XMLDocument& doc, MeshAttributes& attributes) {
+  if (const auto* element = doc.FirstChildElement("SurfaceMeshing")) {
+    attributes.surfaceFaceRotationLimit = xml::number(*element, "DiscreteAngle");
+    attributes.surfaceSmoothingLevel = xml::integer(*element, "SmoothingLevel");
+    attributes.surfaceSnap = xml::integer(*element, "Snap");
+    attributes.surfaceSmoothingType = smoothingType(*element);
+    logInfo() << "surface smoothing option: surfaceSmoothingLevel surfaceSmoothingType "
+                 "surfaceFaceRotationLimit Snap"
+              << attributes.surfaceSmoothingLevel
+              << static_cast<int>(attributes.surfaceSmoothingType)
+              << attributes.surfaceFaceRotationLimit << attributes.surfaceSnap;
   }
 }
 
-void MeshAttributes::set_SurfaceMeshingAttributes() {
-  update_attribute_from_xml(doc, "SurfaceMeshing", "DiscreteAngle", surfaceFaceRotationLimit);
-  update_attribute_from_xml(doc, "SurfaceMeshing", "SmoothingLevel", surfaceSmoothingLevel);
-  update_attribute_from_xml(doc, "SurfaceMeshing", "Snap", surfaceSnap);
-  if (auto pRoot = doc.FirstChildElement("SurfaceMeshing")) {
-    std::string sSmoothingType = pRoot->Attribute("SmoothingType");
-    if (sSmoothingType.compare("Laplacian") == 0) {
-      surfaceSmoothingType = SmoothingType::Laplacian;
-    } else if (sSmoothingType.compare("Gradient") == 0) {
-      surfaceSmoothingType = SmoothingType::Gradient;
-    } else {
-      logError() << "Unrecognised surfaceSmoothingType (Laplacian or Gradient)" << sSmoothingType;
-    }
-    logInfo() << "surface smoothing option: surfaceSmoothingLevel "
-                 "surfaceSmoothingType surfaceFaceRotationLimit Snap"
-              << surfaceSmoothingLevel << " " << static_cast<int>(surfaceSmoothingType) << " "
-              << surfaceFaceRotationLimit << " " << surfaceSnap;
-  }
-}
-
-void MeshAttributes::set_VolumeMeshingAttributes() {
-  update_attribute_from_xml(doc, "VolumeMeshing", "SmoothingLevel", volumeSmoothingLevel);
-  update_attribute_from_xml(doc, "VolumeMeshing", "SetOptimisation", VolumeMesherOptimization);
-  if (auto pRoot = doc.FirstChildElement("VolumeMeshing")) {
-    std::string sSmoothingType = pRoot->Attribute("SmoothingType");
-    if (sSmoothingType.compare("Laplacian") == 0) {
-      volumeSmoothingType = SmoothingType::Laplacian;
-    } else if (sSmoothingType.compare("Gradient") == 0) {
-      volumeSmoothingType = SmoothingType::Gradient;
-    } else {
-      logError() << "Unrecognised volumeSmoothingType (Laplacian or Gradient)" << sSmoothingType;
-    }
+void readVolumeMeshing(const XMLDocument& doc, MeshAttributes& attributes) {
+  if (const auto* element = doc.FirstChildElement("VolumeMeshing")) {
+    attributes.volumeSmoothingLevel = xml::integer(*element, "SmoothingLevel");
+    attributes.volumeOptimization = xml::integer(*element, "SetOptimisation");
+    attributes.volumeSmoothingType = smoothingType(*element);
     logInfo() << "volume smoothing option: volumeSmoothingLevel volumeSmoothingType"
-              << volumeSmoothingLevel << " " << static_cast<int>(volumeSmoothingType);
+              << attributes.volumeSmoothingLevel
+              << static_cast<int>(attributes.volumeSmoothingType);
   }
 }
 
-void MeshAttributes::set_UseDiscreteMesh() {
-  update_attribute_from_xml(doc, "UseDiscreteMesh", "noModification",
-                            UseDiscreteMesh_noModification);
-  if (auto child = doc.FirstChildElement("UseDiscreteMesh")) {
-    lFaceIdUseDiscreteMesh = fill_list_using_parsed_string(child->GetText());
+void readSizes(const XMLDocument& doc, MeshAttributes& attributes) {
+  const char* const names[] = {"vertexMSize", "edgeMSize", "surfaceMSize", "regionMSize"};
+  for (int dimension = 0; dimension < 4; ++dimension) {
+    forEachElement(doc, names[dimension], [&](const XMLElement& element) {
+      attributes.sizes.push_back(
+          {dimension, xml::integers(element), xml::number(element, "value")});
+    });
   }
 }
 
-void MeshAttributes::set_NoMesh() {
-  if (auto child = doc.FirstChildElement("surfaceNoMesh")) {
-    lFaceIdNoMesh = fill_list_using_parsed_string(child->GetText());
+std::array<double, 3> coordinates(const XMLElement& parent, const char* name) {
+  std::array<double, 3> result{};
+  if (const auto* element = parent.FirstChildElement(name)) {
+    result = {xml::number(*element, "x"), xml::number(*element, "y"), xml::number(*element, "z")};
   }
-  if (auto child = doc.FirstChildElement("regionNoMesh")) {
-    lRegionIdNoMesh = fill_list_using_parsed_string(child->GetText());
-  }
+  return result;
 }
 
-void MeshAttributes::set_vertexMSize() {
-  for (auto child = doc.FirstChildElement("vertexMSize"); child;
-       child = child->NextSiblingElement("vertexMSize")) {
-    lpair_lVertexId_MSize.push_back(std::make_pair(fill_list_using_parsed_string(child->GetText()),
-                                                   std::atof(child->Attribute("value"))));
-  }
+void readCubes(const XMLDocument& doc, MeshAttributes& attributes) {
+  forEachElement(doc, "MeshRefinementZoneCube", [&](const XMLElement& element) {
+    attributes.cubes.push_back({xml::number(element, "value"), coordinates(element, "Center"),
+                                coordinates(element, "HalfWidth"),
+                                coordinates(element, "HalfHeight"),
+                                coordinates(element, "HalfDepth")});
+  });
 }
 
-void MeshAttributes::set_edgeMSize() {
-  for (auto child = doc.FirstChildElement("edgeMSize"); child;
-       child = child->NextSiblingElement("edgeMSize")) {
-    lpair_lEdgeId_MSize.push_back(std::make_pair(fill_list_using_parsed_string(child->GetText()),
-                                                 std::atof(child->Attribute("value"))));
-  }
-}
-
-void MeshAttributes::set_surfaceMSize() {
-  for (auto child = doc.FirstChildElement("surfaceMSize"); child;
-       child = child->NextSiblingElement("surfaceMSize")) {
-    lpair_lFaceId_MSize.push_back(std::make_pair(fill_list_using_parsed_string(child->GetText()),
-                                                 std::atof(child->Attribute("value"))));
+void readSizePropagation(const XMLDocument& doc, MeshAttributes& attributes) {
+  if (const auto* element = doc.FirstChildElement("MeshSizePropagation")) {
+    attributes.sizePropagationScalingFactor = xml::number(*element, "ScalingFactor");
+    attributes.sizePropagationDistance = xml::number(*element, "Distance");
+    attributes.sizePropagationFaces = xml::integers(*element);
   }
 }
 
-void MeshAttributes::set_MeshSizePropagation() {
-  update_attribute_from_xml(doc, "MeshSizePropagation", "ScalingFactor",
-                            MeshSizePropagationScalingFactor);
-  update_attribute_from_xml(doc, "MeshSizePropagation", "Distance", MeshSizePropagationDistance);
-  if (auto child = doc.FirstChildElement("MeshSizePropagation")) {
-    lFaceIdMeshSizePropagation = fill_list_using_parsed_string(child->GetText());
+void readDiscreteMesh(const XMLDocument& doc, MeshAttributes& attributes) {
+  if (const auto* element = doc.FirstChildElement("UseDiscreteMesh")) {
+    attributes.discreteMeshNoModification = xml::integer(*element, "noModification");
+    attributes.discreteMeshFaces = xml::integers(*element);
   }
 }
 
-void MeshAttributes::set_regionMSize() {
-  for (auto child = doc.FirstChildElement("regionMSize"); child;
-       child = child->NextSiblingElement("regionMSize")) {
-    lpair_lRegionId_MSize.push_back(std::make_pair(fill_list_using_parsed_string(child->GetText()),
-                                                   std::atof(child->Attribute("value"))));
+} // namespace
+
+MeshAttributes readMeshAttributes(const XMLDocument& doc) {
+  MeshAttributes attributes;
+  readSurfaceMeshing(doc, attributes);
+  readVolumeMeshing(doc, attributes);
+  readSizes(doc, attributes);
+  readCubes(doc, attributes);
+  readSizePropagation(doc, attributes);
+  readDiscreteMesh(doc, attributes);
+
+  if (const auto* element = doc.FirstChildElement("surfaceNoMesh")) {
+    attributes.facesWithoutMesh = xml::integers(*element);
   }
-}
-
-void MeshAttributes::set_velocity_aware_meshing() {
-  velocityAwareRefinementSettings = readVelocityAwareSettings(doc);
-}
-
-void MeshAttributes::set_global_mesh_attributes() {
-  update_attribute_from_xml(doc, "gradation", "value", gradation);
-  update_attribute_from_xml(doc, "globalMSize", "value", globalMSize);
-  update_attribute_from_xml(doc, "area_AspectRatio", "value", area_AspectRatio);
-  update_attribute_from_xml(doc, "vol_AspectRatio", "value", vol_AspectRatio);
-}
-
-const std::list<std::pair<std::list<int>, double>>& MeshAttributes::getMSizeList(ElementType type) {
-  switch (type) {
-  case ElementType::vertex:
-    return lpair_lVertexId_MSize;
-    break;
-  case ElementType::edge:
-    return lpair_lEdgeId_MSize;
-    break;
-  case ElementType::face:
-    return lpair_lFaceId_MSize;
-    break;
-  case ElementType::region:
-    return lpair_lRegionId_MSize;
-    break;
-  default:
-    __builtin_unreachable();
-    break;
+  if (const auto* element = doc.FirstChildElement("regionNoMesh")) {
+    attributes.regionsWithoutMesh = xml::integers(*element);
   }
-}
 
-void MeshAttributes::update_attribute_from_xml(XMLNode& element, const char* sElementName,
-                                               const char* sAttributeName,
-                                               double& MeshAttributesMember) {
-  if (auto child = element.FirstChildElement(sElementName)) {
-    const char* attr = child->Attribute(sAttributeName);
-    if (attr != nullptr) {
-      MeshAttributesMember = std::atof(attr);
-    } else {
-      logError() << "XML Tag " << sElementName << " has no attribute " << sAttributeName;
+  const std::pair<const char*, double*> values[] = {
+      {"gradation", &attributes.gradation},
+      {"globalMSize", &attributes.globalSize},
+      {"area_AspectRatio", &attributes.surfaceAspectRatio},
+      {"vol_AspectRatio", &attributes.volumeAspectRatio}};
+  for (const auto& [name, value] : values) {
+    if (const auto* element = doc.FirstChildElement(name)) {
+      *value = xml::number(*element, "value");
     }
   }
-}
 
-void MeshAttributes::update_attribute_from_xml(XMLNode& element, const char* sElementName,
-                                               const char* sAttributeName,
-                                               int& MeshAttributesMember) {
-  if (auto child = element.FirstChildElement(sElementName)) {
-    const char* attr = child->Attribute(sAttributeName);
-    if (attr != nullptr) {
-      MeshAttributesMember = std::atoi(attr);
-    } else {
-      logError() << "XML Tag " << sElementName << " has no attribute " << sAttributeName;
+  if (const auto* element = doc.FirstChildElement("elementOrder")) {
+    attributes.elementOrder = xml::integer(*element, "value");
+    if (attributes.elementOrder != 1 && attributes.elementOrder != 2) {
+      logError() << "elementOrder has to be 1 (linear) or 2 (quadratic) instead of"
+                 << attributes.elementOrder;
     }
   }
-}
 
-std::string MeshAttributes::retrieve_text_from_xml(XMLNode* element, const char* sElementName) {
-  return element->FirstChildElement(sElementName)->GetText();
-}
-
-std::list<int> MeshAttributes::fill_list_using_parsed_string(std::string line) {
-  std::vector<std::string> tokens;
-  split(tokens, line, ',');
-  std::list<int> ltemp;
-  for (int i = 0; i < tokens.size(); i++) {
-    ltemp.push_back(std::atoi(tokens[i].c_str()));
-  }
-  return ltemp;
+  attributes.velocityAwareRefinement = readVelocityAwareSettings(doc);
+  return attributes;
 }

@@ -24,24 +24,14 @@
 
 #include <hdf5.h>
 
-#ifdef USE_SCOREC
-#include <PCU.h>
-#include <apfMesh2.h>
-#include <apfNumbering.h>
-// #include <apfZoltan.h>
-#include "input/ApfNative.h"
-#include <maMesh.h>
-#ifdef USE_SIMMOD
-#include "input/SimModSuiteApf.h"
-#endif
-#endif
-#include <type_traits>
-
 #include "third_party/MPITraits.h"
 #include "utils/args.h"
 #include "utils/logger.h"
 
 #include "input/SerialMeshFile.h"
+#ifdef USE_SCOREC
+#include "input/ApfNative.h"
+#endif // USE_SCOREC
 #ifdef USE_NETCDF
 #include "input/NetCDFMesh.h"
 #endif // USE_NETCDF
@@ -408,14 +398,10 @@ int main(int argc, char* argv[]) {
 
   utils::Logger::setRank(rank);
 
-#ifdef USE_SCOREC
-  PCU_Comm_Init();
-#endif
-
   // Parse command line arguments
   utils::Args args("A mesh converter to the PUML format, as used in SeisSol.");
-  const auto source = std::vector<std::string>{"gambit", "msh2",        "msh4",           "netcdf",
-                                               "apf",    "simmodsuite", "simmodsuite-apf"};
+  const auto source =
+      std::vector<std::string>{"gambit", "msh2", "msh4", "netcdf", "apf", "simmodsuite"};
   args.addEnumOption("source", source, 's', "Mesh source (default: gambit)", false);
 
   const auto filters = std::vector<std::string>{"none",     "scaleoffset", "deflate1", "deflate2",
@@ -442,6 +428,10 @@ int main(int argc, char* argv[]) {
 
   args.addOption("license", 'l', "License file (only used by SimModSuite)", utils::Args::Required,
                  false);
+  args.addOption("license-features", 0,
+                 "Features to check out from an RLM license, separated by commas (only used by "
+                 "SimModSuite, default: all that are needed)",
+                 utils::Args::Required, false);
 #ifdef PARASOLID
   args.addOption("cad", 'c', "CAD file (only used by SimModSuite)", utils::Args::Required, false);
 #endif
@@ -565,47 +555,33 @@ int main(int argc, char* argv[]) {
   case 4:
     logInfo() << "Using APF native format";
 #ifdef USE_SCOREC
-    meshInput = std::make_unique<ApfNative>(inputFile, args.getArgument<const char*>("input", 0L));
-    (dynamic_cast<ApfMeshInput*>(meshInput.get()))->generate();
+    meshInput = std::make_unique<ApfNative>(inputFile);
 #else
     logError() << "This version of PUMgen has been compiled without SCOREC. Hence, the APF format "
                   "is not available.";
 #endif
     break;
-  case 5:
+  case 5: {
 #ifdef USE_SIMMOD
     logInfo() << "Using SimModSuite";
 
-    meshInput = std::make_unique<SimModSuite>(
-        inputFile, args.getArgument<const char*>("cad", 0L),
-        args.getArgument<const char*>("license", 0L), args.getArgument<const char*>("mesh", "mesh"),
-        args.getArgument<const char*>("analysis", "analysis"),
-        args.getArgument<int>("enforce-size", 0), args.getArgument<const char*>("xml", 0L),
-        args.isSet("analyseAR"), args.getArgument<const char*>("sim_log", 0L));
+    SimModSuiteOptions options;
+    options.model = inputFile;
+    options.cad = args.getArgument<std::string>("cad", "");
+    options.licenseFile = args.getArgument<std::string>("license", "");
+    options.licenseFeatures = args.getArgument<std::string>("license-features", "");
+    options.meshCase = args.getArgument<std::string>("mesh", options.meshCase);
+    options.analysisCase = args.getArgument<std::string>("analysis", options.analysisCase);
+    options.attributesFile = args.getArgument<std::string>("xml", "");
+    options.enforceSize = args.getArgument<int>("enforce-size", options.enforceSize);
+    options.analyseAspectRatio = args.isSet("analyseAR");
+    options.logFile = args.getArgument<std::string>("sim_log", "");
+    meshInput = std::make_unique<SimModSuite>(options);
 #else  // USE_SIMMOD
     logError() << "SimModSuite is not supported in this version.";
 #endif // USE_SIMMOD
     break;
-  case 6:
-#ifdef USE_SIMMOD
-#ifdef USE_SCOREC
-    logInfo() << "Using SimModSuite with APF (deprecated)";
-
-    meshInput = std::make_unique<SimModSuiteApf>(
-        inputFile, args.getArgument<const char*>("cad", 0L),
-        args.getArgument<const char*>("license", 0L), args.getArgument<const char*>("mesh", "mesh"),
-        args.getArgument<const char*>("analysis", "analysis"),
-        args.getArgument<int>("enforce-size", 0), args.getArgument<const char*>("xml", 0L),
-        args.isSet("analyseAR"), args.getArgument<const char*>("sim_log", 0L));
-    (dynamic_cast<ApfMeshInput*>(meshInput.get()))->generate();
-#else
-    logError() << "This version of PUMgen has been compiled without SCOREC. Hence, this reader for "
-                  "the SimModSuite is not available here.";
-#endif
-#else
-    logError() << "SimModSuite is not supported in this version.";
-#endif
-    break;
+  }
   default:
     logError() << "Unknown source.";
   }
@@ -969,10 +945,6 @@ int main(int argc, char* argv[]) {
   meshInput.reset();
 
   logInfo() << "Finished successfully";
-
-#ifdef USE_SCOREC
-  PCU_Comm_Free();
-#endif
 
   MPI_Finalize();
   return 0;

@@ -1,0 +1,135 @@
+// SPDX-FileCopyrightText: 2017 SeisSol Group
+// SPDX-FileCopyrightText: 2017 Technical University of Munich
+//
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-FileContributor: Sebastian Rettenberger <sebastian.rettenberger@tum.de>
+
+#include "ApfNative.h"
+
+#include <mpi.h>
+
+#include <PCU.h>
+#include <apfMDS.h>
+#include <apfMesh2.h>
+#include <apfNumbering.h>
+#include <gmi_null.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+
+#include "utils/logger.h"
+
+namespace {
+
+// from version 3 on, PUMI communicates through an object; its C interface has moved to this header
+#if __has_include(<PCU_C.h>)
+class Communicator {
+  public:
+  apf::Mesh2* load(const char* model, const char* file) {
+    return apf::loadMdsMesh(model, file, &communication);
+  }
+
+  private:
+  pcu::PCU communication{MPI_COMM_WORLD};
+};
+#else
+class Communicator {
+  public:
+  Communicator() { PCU_Comm_Init(); }
+  ~Communicator() { PCU_Comm_Free(); }
+  Communicator(const Communicator&) = delete;
+  Communicator& operator=(const Communicator&) = delete;
+
+  apf::Mesh2* load(const char* model, const char* file) { return apf::loadMdsMesh(model, file); }
+};
+#endif
+
+/**
+ * Calls the function for every entity of a dimension with its place among them.
+ */
+template <typename Function> void iterate(apf::Mesh* mesh, int dimension, Function&& function) {
+  apf::MeshIterator* iterator = mesh->begin(dimension);
+  std::size_t index = 0;
+  while (apf::MeshEntity* entity = mesh->iterate(iterator)) {
+    function(index, entity);
+    ++index;
+  }
+  mesh->end(iterator);
+}
+
+apf::MeshTag* findTag(apf::Mesh2* mesh, const char* name) {
+  apf::MeshTag* tag = mesh->findTag(name);
+  if (tag == nullptr) {
+    logWarning() << "The tag" << std::string(name) << "is missing in the mesh. Its values are 0.";
+  }
+  return tag;
+}
+
+} // namespace
+
+ApfNative::ApfNative(const std::string& file) {
+  constexpr std::size_t CellVertices = 4;
+
+  Communicator communicator;
+  // the mesh has all that is needed, and any geometric model fits to this one
+  gmi_register_null();
+  apf::Mesh2* mesh = communicator.load(".null", file.c_str());
+
+  if (apf::alignMdsMatches(mesh)) {
+    logWarning() << "Fixed misaligned matches";
+  }
+  mesh->verify();
+  apf::GlobalNumbering* vertexNumbers = apf::makeGlobal(apf::numberOwnedNodes(mesh, "vertices"));
+  apf::synchronize(vertexNumbers);
+
+  setup(apf::countOwned(mesh, 3), apf::countOwned(mesh, 0));
+
+  iterate(mesh, 3, [&](std::size_t cell, apf::MeshEntity* element) {
+    if (mesh->getType(element) != apf::Mesh::TET) {
+      logError() << "Only tetrahedra are supported in APF meshes";
+    }
+    apf::NewArray<long> numbers;
+    apf::getElementNumbers(vertexNumbers, element, numbers);
+    for (std::size_t i = 0; i < CellVertices; ++i) {
+      connectivityData[cell * CellVertices + i] = static_cast<std::uint64_t>(numbers[i]);
+    }
+  });
+
+  std::unique_ptr<apf::Sharing> sharing(apf::getSharing(mesh));
+  std::size_t ownedVertices = 0;
+  iterate(mesh, 0, [&](std::size_t /*unused*/, apf::MeshEntity* vertex) {
+    if (sharing->isOwned(vertex)) {
+      apf::Vector3 point;
+      mesh->getPoint(vertex, 0, point);
+      point.toArray(&geometryData[ownedVertices * 3]);
+      ++ownedVertices;
+    }
+  });
+  sharing.reset();
+
+  if (auto* tag = findTag(mesh, "group")) {
+    iterate(mesh, 3, [&](std::size_t cell, apf::MeshEntity* element) {
+      if (mesh->hasTag(element, tag)) {
+        mesh->getIntTag(element, tag, &groupData[cell]);
+      }
+    });
+  }
+
+  if (auto* tag = findTag(mesh, "boundary condition")) {
+    iterate(mesh, 3, [&](std::size_t cell, apf::MeshEntity* element) {
+      apf::Downward faces;
+      mesh->getDownward(element, 2, faces);
+      for (int i = 0; i < static_cast<int>(TetrahedronFaces); ++i) {
+        if (mesh->hasTag(faces[i], tag)) {
+          int condition = 0;
+          mesh->getIntTag(faces[i], tag, &condition);
+          setBoundary(cell, i, condition);
+        }
+      }
+    });
+  }
+
+  mesh->destroyNative();
+  apf::destroyMesh(mesh);
+}

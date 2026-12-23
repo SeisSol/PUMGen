@@ -7,25 +7,18 @@
 #ifndef PUMGEN_SRC_INPUT_APFNATIVE_H_
 #define PUMGEN_SRC_INPUT_APFNATIVE_H_
 
-#include <apfMDS.h>
-#include <gmi_mesh.h>
-#include <gmi_null.h>
+#include <string>
 
-#include "utils/logger.h"
+#include "MeshData.h"
 
-#include "MeshInput.h"
-
-class ApfNative : public ApfMeshInput {
+/**
+ * A mesh of tetrahedra in the format of PUMI/APF (.smb), which has to consist of one part per
+ * rank. The groups are in the tag "group" of its cells, the boundary conditions in the tag
+ * "boundary condition" of its faces.
+ */
+class ApfNative : public FullStorageMeshData {
   public:
-  ApfNative(const char* mesh, const char* model = 0L) : ApfMeshInput() {
-    if (model)
-      gmi_register_mesh();
-    else {
-      gmi_register_null();
-      model = ".null";
-    }
-    m_mesh = apf::loadMdsMesh(model, mesh);
-  }
+  explicit ApfNative(const std::string& file);
 };
 
 #endif // PUMGEN_SRC_INPUT_APFNATIVE_H_
