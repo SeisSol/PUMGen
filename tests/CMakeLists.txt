@@ -154,6 +154,13 @@ pumgen_add_test(msh4.layered.compact.np3 RANKS 3 SOURCE msh4 INPUT layered-v41.m
 pumgen_add_test(msh2.coarse-o2.compact.np2 RANKS 2 SOURCE msh2 INPUT coarse-o2-v22.msh
                 REFERENCE coarse-o2.puml.h5 HIGHORDER ARGS --compactify-datatypes)
 
+# both, by several ranks and in several rounds
+foreach(filter scaleoffset deflate1)
+  pumgen_add_test(msh4.layered.compact-${filter}.np3 RANKS 3 SOURCE msh4 INPUT layered-v41.msh
+                  REFERENCE layered.puml.h5
+                  ARGS --compactify-datatypes --filter-enable=${filter} --chunksize=4096)
+endforeach()
+
 # malformed or unsupported input
 pumgen_add_test(msh4.tiny-truncated RANKS 1 SOURCE msh4 INPUT tiny-truncated-v41.msh
                 EXPECT_ERROR "GMSH parser error")

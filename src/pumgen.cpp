@@ -116,6 +116,21 @@ static std::size_t requiredIntegerBytes(const F& data, std::size_t count, bool i
 }
 
 /**
+ * Copies non-negative integers to an array of integers of the given size (1, 2 or 4 bytes), which
+ * holds them.
+ */
+template <typename Iterator>
+static void narrowIntegers(Iterator values, std::size_t count, std::size_t bytes, void* narrow) {
+  if (bytes == sizeof(std::uint8_t)) {
+    std::copy_n(values, count, static_cast<std::uint8_t*>(narrow));
+  } else if (bytes == sizeof(std::uint16_t)) {
+    std::copy_n(values, count, static_cast<std::uint16_t*>(narrow));
+  } else {
+    std::copy_n(values, count, static_cast<std::uint32_t*>(narrow));
+  }
+}
+
+/**
  * Writes a (distributed) dataset; returns the size of its values in the file.
  */
 template <typename T, typename F>
@@ -156,7 +171,10 @@ writeH5Data(const F& handler, hid_t h5file, const std::string& name, hid_t h5mem
   checkH5Err(h5dxlist);
   checkH5Err(H5Pset_dxpl_mpio(h5dxlist, H5FD_MPIO_COLLECTIVE));
 
+  // Reduced integers are converted here: if HDF5 did it, it would not write collectively, which it
+  // has to for the filters.
   hid_t h5type = h5outtype;
+  std::vector<unsigned char> narrow;
   if constexpr (std::is_integral_v<T>) {
     if (reduceInts) {
       const std::size_t bytes = requiredIntegerBytes(handler, localSize * secondSize,
@@ -164,6 +182,8 @@ writeH5Data(const F& handler, hid_t h5file, const std::string& name, hid_t h5mem
       if (bytes < H5Tget_size(h5outtype)) {
         h5type = checkH5Err(H5Tcopy(h5outtype));
         checkH5Err(H5Tset_size(h5type, bytes));
+        h5memtype = checkH5Err(H5Tget_native_type(h5type, H5T_DIR_ASCEND));
+        narrow.resize(secondSize * bufferSize * bytes);
       }
     }
   }
@@ -176,8 +196,10 @@ writeH5Data(const F& handler, hid_t h5file, const std::string& name, hid_t h5mem
         std::max(static_cast<hsize_t>(1), std::min<hsize_t>(filterChunksize, globalSize));
     hsize_t chunk[2] = {chunkRows, secondDim};
     checkH5Err(H5Pset_chunk(h5filter, dimensions, chunk));
-    if (filterEnable == 1 && std::is_integral_v<T>) {
-      checkH5Err(H5Pset_scaleoffset(h5filter, H5Z_SO_INT, H5Z_SO_INT_MINBITS_DEFAULT));
+    if (filterEnable == 1) {
+      if (std::is_integral_v<T>) {
+        checkH5Err(H5Pset_scaleoffset(h5filter, H5Z_SO_INT, H5Z_SO_INT_MINBITS_DEFAULT));
+      }
     } else if (filterEnable < 11) {
       int deflateStrength = filterEnable - 1;
       checkH5Err(H5Pset_deflate(h5filter, deflateStrength));
@@ -195,8 +217,12 @@ writeH5Data(const F& handler, hid_t h5file, const std::string& name, hid_t h5mem
     start[0] = offset + written;
     count[0] = std::min(localSize - written, bufferSize);
 
-    const T* source = data.data();
-    if constexpr (Direct) {
+    const void* source = data.data();
+    if (h5type != h5outtype) {
+      narrowIntegers(handler.begin() + written * secondSize, count[0] * secondSize,
+                     H5Tget_size(h5type), narrow.data());
+      source = narrow.data();
+    } else if constexpr (Direct) {
       source = handler.data() + written * secondSize;
     } else {
       std::copy_n(handler.begin() + written * secondSize, count[0] * secondSize, data.begin());
@@ -223,6 +249,7 @@ writeH5Data(const F& handler, hid_t h5file, const std::string& name, hid_t h5mem
   }
   if (h5type != h5outtype) {
     checkH5Err(H5Tclose(h5type));
+    checkH5Err(H5Tclose(h5memtype));
   }
   checkH5Err(H5Sclose(h5space));
   checkH5Err(H5Sclose(h5memspace));
