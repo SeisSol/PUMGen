@@ -27,14 +27,51 @@ constexpr const char* BoundaryConditions = "BOUNDARY CONDITIONS";
 constexpr std::size_t CoordinateSize = 20;
 /** Number of elements in a line of a group */
 constexpr std::size_t ElementsPerGroupLine = 10;
+/** Number of characters of the name of a set of faces */
+constexpr std::size_t SetNameSize = 32;
 
 constexpr auto WholeLine = std::numeric_limits<std::streamsize>::max();
+
+/** The first line of a set of faces */
+struct SetHeader {
+  std::string name;
+  std::size_t faces = 0;
+};
+
+/**
+ * Reads <name> <kind of data> <number of faces> <number of values> <code>. The name has its own
+ * columns and may have blanks; in a line without these columns, it is the first word.
+ */
+SetHeader parseSetHeader(const std::string& line) {
+  constexpr std::size_t Numbers = 4;
+  if (line.size() > SetNameSize) {
+    auto name = line.substr(0, SetNameSize);
+    utils::StringUtils::trim(name);
+    std::istringstream stream(line.substr(SetNameSize));
+    std::vector<std::size_t> numbers;
+    for (std::size_t number = 0; stream >> number;) {
+      numbers.push_back(number);
+    }
+    if (!name.empty() && numbers.size() >= Numbers) {
+      return {name, numbers[1]};
+    }
+  }
+  SetHeader header;
+  int kind = 0;
+  std::istringstream(line) >> header.name >> kind >> header.faces;
+  return header;
+}
 
 /**
  * The boundary condition of a set, given by the digits at the end of its name; this works for
  * Simmetrix and the default tags of gmsh, which are actually strings.
  */
-int boundaryTypeOf(const std::string& name) {
+int boundaryTypeOf(const SetHeader& set) {
+  const auto& name = set.name;
+  if (name.empty() || name.back() < '0' || name.back() > '9') {
+    logWarning() << "The" << set.faces << "faces of the set" << name
+                 << "get the boundary condition 0, as its name does not end with a number";
+  }
   int type = 0;
   int multiplier = 1;
   for (auto it = name.rbegin(); it != name.rend() && '0' <= *it && *it <= '9'; ++it) {
@@ -190,11 +227,9 @@ void GambitReader::findBoundary(BoundarySection& section) {
     logError() << "Invalid Gambit format: Boundaries expected, found" << line;
   }
 
-  // <name> <kind of data> <number of faces> ...
-  std::string name;
-  int kind = 0;
-  std::istringstream(nextLine()) >> name >> kind >> section.lines;
-  section.type = boundaryTypeOf(name);
+  const auto header = parseSetHeader(nextLine());
+  section.lines = header.faces;
+  section.type = boundaryTypeOf(header);
 
   section.position = file.tellg();
   if (section.lines == 0) {

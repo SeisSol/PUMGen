@@ -294,6 +294,20 @@ foreach(ranks 1 3)
                   TOLERANCE 1e-9)
 endforeach()
 
+# sets of faces with names, as gmsh writes them for named physical surfaces: with blanks and other
+# numbers in them, and without a number at the end
+file(READ ${PUMGEN_TEST_FIXTURES}/layered.neu gambit)
+string(REPLACE "              PhysicalSurface101" "                free surface 101" gambit "${gambit}")
+string(REPLACE "              PhysicalSurface103" "                 fault 2 / 7 103" gambit "${gambit}")
+file(WRITE ${PUMGEN_TEST_OUTPUT}/layered-names.neu "${gambit}")
+pumgen_add_test(gambit.names RANKS 1 SOURCE gambit INPUT ${PUMGEN_TEST_OUTPUT}/layered-names.neu
+                REFERENCE layered.puml.h5 TOLERANCE 1e-9)
+string(REPLACE "    free surface 101" "        free surface" gambit "${gambit}")
+file(WRITE ${PUMGEN_TEST_OUTPUT}/layered-nonumber.neu "${gambit}")
+pumgen_add_test(
+  gambit.nonumber RANKS 1 SOURCE gambit INPUT ${PUMGEN_TEST_OUTPUT}/layered-nonumber.neu
+  EXPECT_OUTPUT "The 200 faces of the set \"free surface\" get the boundary condition 0")
+
 # the XDMF file: the cells of a higher-order mesh with their vertices only, the precision of
 # compacted integers, and the file name next to an output in a directory whose name ends in .h5
 pumgen_add_test(
