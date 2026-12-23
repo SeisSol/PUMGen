@@ -6,7 +6,7 @@
 # models of the stand-in hold their mesh; they and the references are written by
 # fixtures/generate.py. All cases run with the stand-ins for old and for new versions.
 
-# a license with all features PUMgen needs; without the license manager RLM, no file is needed
+# a license with all features PUMGen needs; without the license manager RLM, no file is needed
 set(PUMGEN_TEST_LICENSE ${PUMGEN_TEST_OUTPUT}/simmetrix.lic)
 set(features geomsim_core geomsim_discrete geomsim_discretemodeling meshsim_surface
              meshsim_volume meshsim_parallelmeshing)

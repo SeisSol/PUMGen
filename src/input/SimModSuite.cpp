@@ -133,7 +133,7 @@ pGModel loadModel(const SimModSuiteOptions& options) {
         return loaded;
       },
       ". A model has to be written by a version of SimModeler which is not newer than the "
-      "SimModSuite PUMgen has been built with (" SIMMOD_VERSION ").");
+      "SimModSuite PUMGen has been built with (" SIMMOD_VERSION ").");
   during("checking the model", [&] {
     checkModel(model);
     checkIntersections(model);

@@ -22,7 +22,7 @@ struct SimModSuiteOptions {
 
   /** If empty, SimModSuite looks for a license itself */
   std::string licenseFile;
-  /** The features of the license to use; if empty, all PUMgen needs */
+  /** The features of the license to use; if empty, all PUMGen needs */
   std::string licenseFeatures;
 
   /** The names of the cases in the model which describe the mesh and the boundary conditions */

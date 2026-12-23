@@ -15,7 +15,7 @@ struct LicenseSettings {
   /** The license file; if empty, SimModSuite looks for one itself */
   std::string file;
   /**
-   * The features to check out, separated by commas; if empty, those PUMgen needs. Only licenses
+   * The features to check out, separated by commas; if empty, those PUMGen needs. Only licenses
    * for the license manager (RLM) have features.
    */
   std::string features;

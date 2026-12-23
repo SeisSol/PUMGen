@@ -77,7 +77,7 @@ void checkLicenseFile(const std::string& file) {
 
 #ifdef SIMMOD_RLM_LICENSE
 
-/** What PUMgen needs to load a model of SimModeler and to mesh it in parallel */
+/** What PUMGen needs to load a model of SimModeler and to mesh it in parallel */
 constexpr const char* DefaultFeatures = "geomsim_core,geomsim_discrete,geomsim_discretemodeling,"
 #ifdef PARASOLID
                                         "geomsim_parasolid,"
@@ -106,7 +106,7 @@ void takeLicense(const LicenseSettings& license) {
     checkLicenseFile(license.file);
   }
   if (!license.features.empty()) {
-    logWarning() << "This version of PUMgen has been built for licenses without the license "
+    logWarning() << "This version of PUMGen has been built for licenses without the license "
                     "manager RLM. Hence, the license features are not used.";
   }
   Sim_readLicenseFile(license.file.empty() ? nullptr : license.file.c_str());
