@@ -18,10 +18,10 @@
 #include <utility>
 #include <vector>
 
-#include "ParallelVertexFilter.h"
 #include "helper/Distributor.h"
 #include "helper/Exchange.h"
 #include "mesh/Identification.h"
+#include "mesh/ParallelVertexFilter.h"
 #include "utils/logger.h"
 
 namespace puml {

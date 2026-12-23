@@ -4,8 +4,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // SPDX-FileContributor: Sebastian Rettenberger <sebastian.rettenberger@tum.de>
 
-#ifndef PUMGEN_SRC_INPUT_PARALLELVERTEXFILTER_H_
-#define PUMGEN_SRC_INPUT_PARALLELVERTEXFILTER_H_
+#ifndef PUMGEN_SRC_MESH_PARALLELVERTEXFILTER_H_
+#define PUMGEN_SRC_MESH_PARALLELVERTEXFILTER_H_
 
 #include <mpi.h>
 
@@ -29,4 +29,4 @@ struct FilteredVertices {
  */
 FilteredVertices filterVertices(const std::vector<double>& vertices, MPI_Comm comm);
 
-#endif // PUMGEN_SRC_INPUT_PARALLELVERTEXFILTER_H_
+#endif // PUMGEN_SRC_MESH_PARALLELVERTEXFILTER_H_

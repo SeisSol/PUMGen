@@ -17,8 +17,8 @@
 #include <vector>
 
 #include "input/BoundaryName.h"
-#include "input/ParallelVertexFilter.h"
 #include "mesh/CellType.h"
+#include "mesh/ParallelVertexFilter.h"
 #include "mesh/QuadraticCell.h"
 #include "utils/logger.h"
 

@@ -9,14 +9,14 @@
 #include <string>
 #include <vector>
 
-#include "helper/InsphereCalculator.h"
+#include "mesh/CellVertices.h"
 
 /**
  * Compares the edge lengths of the cells in the refinement regions of a mesh attributes file (XML)
  * with its velocity-aware mesh size at their barycentre (for the material of the cell's group) and
  * logs the distribution of the ratios, as mean and as longest edge length over mesh size.
  */
-void checkVelocityAwareMeshSize(const std::string& settingsFile, const CellVertices& cells,
+void checkVelocityAwareMeshSize(const std::string& settingsFile, const puml::CellVertices& cells,
                                 const std::vector<int>& groups, MPI_Comm comm);
 
 #endif // PUMGEN_SRC_SIZING_VELOCITYCHECK_H_

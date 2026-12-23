@@ -10,7 +10,7 @@
 #include <set>
 #include <vector>
 
-#include "input/ParallelVertexFilter.h"
+#include "mesh/ParallelVertexFilter.h"
 #include "third_party/MPITraits.h"
 
 MPI_TEST_CASE("The vertex filter merges duplicates, also with a rank without vertices", 3) {

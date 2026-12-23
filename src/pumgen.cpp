@@ -12,6 +12,7 @@
 #include "Options.h"
 #include "helper/InsphereCalculator.h"
 #include "input/MeshSource.h"
+#include "mesh/CellVertices.h"
 #include "mesh/MeshSummary.h"
 #include "output/PumlFile.h"
 #include "output/Xdmf.h"
@@ -52,7 +53,7 @@ void describe(const puml::MeshSummary& summary) {
 }
 
 void checkVelocity([[maybe_unused]] const std::string& settingsFile,
-                   [[maybe_unused]] const CellVertices& cells,
+                   [[maybe_unused]] const puml::CellVertices& cells,
                    [[maybe_unused]] const std::vector<int>& groups,
                    [[maybe_unused]] MPI_Comm comm) {
 #ifdef USE_EASI
@@ -78,7 +79,7 @@ void convert(const Options& options, MPI_Comm comm) {
   describe(summary);
 
   {
-    const CellVertices cells(mesh.cellTypes, mesh.connectivity, mesh.geometry, comm);
+    const puml::CellVertices cells(mesh, comm);
     logInfo() << "Minimum insphere found:" << smallestInsphere(cells, comm);
     if (options.velocityCheck.has_value()) {
       checkVelocity(*options.velocityCheck, cells, mesh.groups, comm);

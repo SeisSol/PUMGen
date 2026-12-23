@@ -6,7 +6,6 @@
 
 #include <mpi.h>
 
-#include <algorithm>
 #include <cstddef>
 #include <type_traits>
 #include <vector>
@@ -17,43 +16,62 @@
 namespace puml {
 
 /**
- * Sends outgoing[r] to rank r; returns what each rank has sent to this one. Collective.
+ * Values for all ranks, or from all of them: first those of rank 0, then those of rank 1 and so on.
+ */
+template <typename T> struct ValuesByRank {
+  std::vector<T> values;
+  /** The number of values of every rank */
+  std::vector<std::size_t> counts;
+};
+
+/**
+ * Sends the values for every rank to it; returns what each rank has sent to this one. Collective.
  */
 template <typename T>
-std::vector<std::vector<T>> exchangeByRank(const std::vector<std::vector<T>>& outgoing,
-                                           MPI_Comm comm) {
+ValuesByRank<T> exchangeByRank(const ValuesByRank<T>& outgoing, MPI_Comm comm) {
   static_assert(std::is_trivially_copyable_v<T>);
-  int size = 1;
-  MPI_Comm_size(comm, &size);
-  std::vector<std::size_t> sendCounts(size);
-  std::vector<std::size_t> recvCounts(size);
-  for (int r = 0; r < size; ++r) {
-    sendCounts[r] = outgoing[r].size();
-  }
-  MPI_Alltoall(sendCounts.data(), 1, tndm::mpi_type_t<std::size_t>(), recvCounts.data(), 1,
-               tndm::mpi_type_t<std::size_t>(), comm);
+  const auto size = outgoing.counts.size();
+  ValuesByRank<T> incoming;
+  incoming.counts.resize(size);
+  MPI_Alltoall(outgoing.counts.data(), 1, tndm::mpi_type_t<std::size_t>(), incoming.counts.data(),
+               1, tndm::mpi_type_t<std::size_t>(), comm);
   std::vector<std::size_t> sendDisp(size + 1, 0);
   std::vector<std::size_t> recvDisp(size + 1, 0);
-  for (int r = 0; r < size; ++r) {
-    sendDisp[r + 1] = sendDisp[r] + sendCounts[r];
-    recvDisp[r + 1] = recvDisp[r] + recvCounts[r];
+  for (std::size_t r = 0; r < size; ++r) {
+    sendDisp[r + 1] = sendDisp[r] + outgoing.counts[r];
+    recvDisp[r + 1] = recvDisp[r] + incoming.counts[r];
   }
-  std::vector<T> sendBuffer(sendDisp[size]);
-  for (int r = 0; r < size; ++r) {
-    std::copy(outgoing[r].begin(), outgoing[r].end(), sendBuffer.begin() + sendDisp[r]);
-  }
-  std::vector<T> recvBuffer(recvDisp[size]);
+  incoming.values.resize(recvDisp[size]);
 
   MPI_Datatype type;
   MPI_Type_contiguous(sizeof(T), MPI_BYTE, &type);
   MPI_Type_commit(&type);
-  sparseAlltoallv(sendBuffer.data(), sendCounts.data(), sendDisp.data(), type, recvBuffer.data(),
-                  recvCounts.data(), recvDisp.data(), type, comm);
+  sparseAlltoallv(outgoing.values.data(), outgoing.counts.data(), sendDisp.data(), type,
+                  incoming.values.data(), incoming.counts.data(), recvDisp.data(), type, comm);
   MPI_Type_free(&type);
+  return incoming;
+}
 
-  std::vector<std::vector<T>> incoming(size);
-  for (int r = 0; r < size; ++r) {
-    incoming[r].assign(recvBuffer.begin() + recvDisp[r], recvBuffer.begin() + recvDisp[r + 1]);
+/**
+ * The same with a vector for every rank: sends outgoing[r] to rank r. Collective.
+ */
+template <typename T>
+std::vector<std::vector<T>> exchangeByRank(const std::vector<std::vector<T>>& outgoing,
+                                           MPI_Comm comm) {
+  ValuesByRank<T> flat;
+  for (const auto& values : outgoing) {
+    flat.values.insert(flat.values.end(), values.begin(), values.end());
+    flat.counts.push_back(values.size());
+  }
+  const auto received = exchangeByRank(flat, comm);
+
+  std::vector<std::vector<T>> incoming;
+  incoming.reserve(received.counts.size());
+  auto begin = received.values.begin();
+  for (const auto count : received.counts) {
+    const auto end = begin + static_cast<std::ptrdiff_t>(count);
+    incoming.emplace_back(begin, end);
+    begin = end;
   }
   return incoming;
 }
