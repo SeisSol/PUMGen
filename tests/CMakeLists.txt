@@ -368,20 +368,55 @@ if(EASI)
       "320 of 320 cells lie in refinement regions.*mean edge:[^\n]*; 4 cells above 1.*longest edge:[^\n]*; 143 cells above 1"
   )
 
+  # the same with groups from 0 on, i.e. 0 and 1 instead of 1 and 2; and a mesh in finer grids, whose
+  # counts are computed independently from the reference of the layered mesh as well
+  set(from0 ${PUMGEN_TEST_OUTPUT}/groups-from-0)
+  foreach(file ${PUMGEN_TEST_FIXTURES}/velocity-material.yaml ${PUMGEN_TEST_FIXTURES}/layered.neu
+               ${CMAKE_CURRENT_BINARY_DIR}/velocity-settings.xml
+               ${CMAKE_CURRENT_BINARY_DIR}/velocity-sizefield.xml)
+    file(READ ${file} content)
+    string(REPLACE "${PUMGEN_TEST_FIXTURES}/velocity-material" "${from0}/velocity-material" content
+                   "${content}")
+    foreach(before "groups: [" "GROUP:          " "bypassFindRegionAndUseGroup=\"")
+      string(REPLACE "${before}1" "${before}0" content "${content}")
+      string(REPLACE "${before}2" "${before}1" content "${content}")
+    endforeach()
+    get_filename_component(name ${file} NAME)
+    file(WRITE ${from0}/${name} "${content}")
+  endforeach()
+  file(READ ${from0}/velocity-settings.xml settings)
+  string(REPLACE "frequency=\"1\"" "frequency=\"4\"" settings "${settings}")
+  file(WRITE ${from0}/velocity-settings-fine.xml "${settings}")
+  pumgen_add_test(
+    gambit.groups-from-0.velocity-check RANKS 2 SOURCE gambit INPUT ${from0}/layered.neu
+    ARGS --velocity-check=${from0}/velocity-settings-fine.xml
+    EXPECT_OUTPUT
+      "1597 of 1597 cells lie in refinement regions.*mean edge:[^\n]*; 1474 cells above 1.*longest edge:[^\n]*; 1572 cells above 1"
+  )
+  pumgen_add_test(
+    msh4.coarse.velocity-check.unknown-group RANKS 1 SOURCE msh4 INPUT coarse-v41.msh
+    ARGS --velocity-check=${from0}/velocity-settings.xml
+    EXPECT_ERROR "The material model does not give the wave speeds.*in group 2")
+
   # the expected grids are verified independently; they must not depend on the number of ranks
-  foreach(ranks 1 3)
-    set(prefix ${PUMGEN_TEST_OUTPUT}/sizefield-np${ranks})
+  function(pumgen_add_sizefield_test name ranks settings)
+    set(prefix ${PUMGEN_TEST_OUTPUT}/${name})
     set(command ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${ranks} ${MPIEXEC_PREFLAGS}
-                $<TARGET_FILE:pumgen-sizefield> ${MPIEXEC_POSTFLAGS} --spacing 0.25
-                ${CMAKE_CURRENT_BINARY_DIR}/velocity-sizefield.xml ${prefix})
+                $<TARGET_FILE:pumgen-sizefield> ${MPIEXEC_POSTFLAGS} --spacing 0.25 ${settings}
+                ${prefix})
     string(REPLACE ";" "|" command "${command}")
-    add_test(NAME sizefield.np${ranks}
+    add_test(NAME ${name}
              COMMAND ${CMAKE_COMMAND} -DCOMMAND=${command} -DPREFIX=${prefix}
                      -DEXPECTED=${PUMGEN_TEST_FIXTURES}/velocity-sizefield -DGRIDS=2 -P
                      ${CMAKE_CURRENT_SOURCE_DIR}/RunSizefieldTest.cmake)
-    set_tests_properties(sizefield.np${ranks} PROPERTIES PROCESSORS ${ranks} TIMEOUT 120 ENVIRONMENT
-                                                         "ASAN_OPTIONS=detect_leaks=0")
+    set_tests_properties(${name} PROPERTIES PROCESSORS ${ranks} TIMEOUT 120 ENVIRONMENT
+                                            "ASAN_OPTIONS=detect_leaks=0")
+  endfunction()
+  foreach(ranks 1 3)
+    pumgen_add_sizefield_test(sizefield.np${ranks} ${ranks}
+                              ${CMAKE_CURRENT_BINARY_DIR}/velocity-sizefield.xml)
   endforeach()
+  pumgen_add_sizefield_test(sizefield.groups-from-0 1 ${from0}/velocity-sizefield.xml)
 endif()
 if(NOT EASI)
   pumgen_add_test(msh4.tiny.velocity-check-without-easi RANKS 1 SOURCE msh4 INPUT tiny-v41.msh

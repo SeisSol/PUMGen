@@ -143,16 +143,17 @@ int main(int argc, char* argv[]) {
   if (regions.empty()) {
     logError() << "No refinement cuboid in" << settingsFile;
   }
+  std::vector<int> groups;
   for (std::size_t c = 0; c < regions.size(); ++c) {
-    if (regions[c].bypassFindRegionAndUseGroup <= 0) {
+    if (!regions[c].bypassFindRegionAndUseGroup.has_value()) {
       logError() << "Refinement cuboid" << c
                  << "has no group; pumgen-sizefield needs bypassFindRegionAndUseGroup";
     }
+    groups.push_back(regions[c].bypassFindRegionAndUseGroup.value());
   }
 
   const VelocityAwareMeshSize meshSize(settings);
   std::vector<std::string> gridFiles;
-  std::vector<int> groups;
   for (std::size_t c = 0; c < regions.size(); ++c) {
     const auto grid = gridForCuboid(regions[c].cuboid, spacing);
     for (const auto count : grid.count) {
@@ -160,8 +161,8 @@ int main(int argc, char* argv[]) {
         logError() << "Too many grid nodes for refinement cuboid" << c;
       }
     }
-    logInfo() << "Refinement cuboid" << c << "(group" << regions[c].bypassFindRegionAndUseGroup
-              << ", " << regions[c].targetedFrequency << "Hz): grid of" << grid.count[0] << "x"
+    logInfo() << "Refinement cuboid" << c << "(group" << groups[c] << ", "
+              << regions[c].targetedFrequency << "Hz): grid of" << grid.count[0] << "x"
               << grid.count[1] << "x" << grid.count[2] << "nodes";
 
     const std::size_t first = getChunksum(grid.count[0], rank, size);
@@ -176,7 +177,6 @@ int main(int argc, char* argv[]) {
     const std::string gridFile = prefix + "-" + std::to_string(c) + ".bin";
     writeGrid(gridFile, grid, values, first, MPI_COMM_WORLD);
     gridFiles.push_back(gridFile);
-    groups.push_back(regions[c].bypassFindRegionAndUseGroup);
   }
 
   if (rank == 0) {

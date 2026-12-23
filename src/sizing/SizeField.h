@@ -40,10 +40,10 @@ StructuredGrid gridForCuboid(const SimpleCuboid& cuboid, double spacing);
 /**
  * The mesh sizes of the grid nodes with x index in [first, last) for one refinement cuboid.
  *
- * The nodes within the margin of the cuboid get the mesh size of the material of the given group;
- * the others get UnconstrainedSize. Each node then takes the minimum of its 3x3x3 neighbourhood,
- * so that the trilinear interpolation in a grid cell never exceeds the smallest size sampled at the
- * cell's corners.
+ * The nodes within the margin of the cuboid get the mesh size of the material of its group, which
+ * has to be given; the others get UnconstrainedSize. Each node then takes the minimum of its 3x3x3
+ * neighbourhood, so that the trilinear interpolation in a grid cell never exceeds the smallest size
+ * sampled at the cell's corners.
  */
 std::vector<double> cuboidMeshSizes(const VelocityAwareMeshSize& meshSize,
                                     const VelocityRefinementCube& region,

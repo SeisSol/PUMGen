@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <limits>
+#include <optional>
 #include <utility>
 
 #include <easi/Component.h>
@@ -36,10 +38,10 @@ VelocityAwareMeshSize::VelocityAwareMeshSize(VelocityAwareRefinementSettings set
 
 VelocityAwareMeshSize::~VelocityAwareMeshSize() { delete model; }
 
-std::pair<double, int>
+std::pair<double, std::optional<int>>
 VelocityAwareMeshSize::targetedFrequencyAndGroup(const std::array<double, 3>& point) const {
   double targetedFrequency = 0.0;
-  int bypassFindRegionAndUseGroup = 0;
+  std::optional<int> bypassFindRegionAndUseGroup;
   for (const auto& refinementCube : settings.getRefinementRegions()) {
     if (refinementCube.cuboid.contains(point)) {
       if (refinementCube.targetedFrequency >= targetedFrequency) {
@@ -59,7 +61,7 @@ VelocityAwareMeshSize::meshSizes(const std::vector<std::array<double, 3>>& point
 
   std::vector<std::size_t> evaluated;
   for (std::size_t i = 0; i < points.size(); ++i) {
-    if (frequencies[i] > 0.0 && groups[i] > 0) {
+    if (frequencies[i] > 0.0) {
       evaluated.push_back(i);
     }
   }
@@ -81,7 +83,11 @@ VelocityAwareMeshSize::meshSizes(const std::vector<std::array<double, 3>>& point
     adapter.addBindingPoint("lambda", &ElasticMaterial::lambda);
     adapter.addBindingPoint("mu", &ElasticMaterial::mu);
     adapter.addBindingPoint("rho", &ElasticMaterial::rho);
-    model->evaluate(query, adapter);
+    try {
+      model->evaluate(query, adapter);
+    } catch (const std::exception& error) {
+      logError() << "The material model does not give the wave speeds:" << error.what();
+    }
 
     for (std::size_t j = 0; j < count; ++j) {
       const auto& material = materials[j];

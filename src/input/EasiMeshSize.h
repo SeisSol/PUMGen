@@ -5,6 +5,7 @@
 #define PUMGEN_SRC_INPUT_EASIMESHSIZE_H_
 
 #include <array>
+#include <optional>
 #include <vector>
 
 #include "simmodsuite/Api.h"
@@ -24,8 +25,8 @@ class EasiMeshSize {
   double getMeshSize(const std::array<double, 3>& point);
 
   private:
-  /** The group of the region the point lies in, 0 if there is none */
-  int findGroup(std::array<double, 3> point) const;
+  /** The group of the region the point lies in, if there is one */
+  std::optional<int> findGroup(std::array<double, 3> point) const;
 
   VelocityAwareMeshSize meshSize;
   std::vector<pGRegion> regions;

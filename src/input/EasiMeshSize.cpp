@@ -5,13 +5,14 @@
 
 #include <cstddef>
 #include <limits>
+#include <optional>
 #include <utility>
 
 EasiMeshSize::EasiMeshSize(const VelocityAwareRefinementSettings& refinementSettings,
                            std::vector<pGRegion> regions)
     : meshSize(refinementSettings), regions(std::move(regions)) {}
 
-int EasiMeshSize::findGroup(std::array<double, 3> point) const {
+std::optional<int> EasiMeshSize::findGroup(std::array<double, 3> point) const {
   // GR_containsPoint can be expensive for large geometry,
   // therefore we bypass it the simple case of one region
   if (regions.size() == 1) {
@@ -23,7 +24,7 @@ int EasiMeshSize::findGroup(std::array<double, 3> point) const {
       return static_cast<int>(i) + 1;
     }
   }
-  return 0;
+  return std::nullopt;
 }
 
 double EasiMeshSize::getMeshSize(const std::array<double, 3>& point) {
@@ -34,12 +35,12 @@ double EasiMeshSize::getMeshSize(const std::array<double, 3>& point) {
     return DefaultMeshSize;
   }
 
-  const int group =
-      bypassFindRegionAndUseGroup != 0 ? bypassFindRegionAndUseGroup : findGroup(point);
+  const auto group =
+      bypassFindRegionAndUseGroup.has_value() ? bypassFindRegionAndUseGroup : findGroup(point);
   // This means the point is slightly outside the geometry
-  if (group <= 0) {
+  if (!group.has_value()) {
     return DefaultMeshSize;
   }
 
-  return meshSize.meshSizes({point}, {group}, {targetedFrequency})[0];
+  return meshSize.meshSizes({point}, {*group}, {targetedFrequency})[0];
 }

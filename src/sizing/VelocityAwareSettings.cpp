@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -41,9 +42,8 @@ VelocityAwareRefinementSettings::VelocityAwareRefinementSettings(double elements
                                                                  std::string easiFileName)
     : elementsPerWaveLength(elementsPerWaveLength), easiFileName(std::move(easiFileName)) {}
 
-void VelocityAwareRefinementSettings::addRefinementRegion(SimpleCuboid cuboid,
-                                                          double targetedFrequency,
-                                                          int bypassFindRegionAndUseGroup) {
+void VelocityAwareRefinementSettings::addRefinementRegion(
+    SimpleCuboid cuboid, double targetedFrequency, std::optional<int> bypassFindRegionAndUseGroup) {
   refinementRegions.emplace_back(cuboid, targetedFrequency, bypassFindRegionAndUseGroup);
 }
 
@@ -84,7 +84,7 @@ VelocityAwareRefinementSettings readVelocityAwareSettings(const tinyxml2::XMLDoc
         rotationZAnticlockwiseFromX = std::stof(attr);
       }
       attr = child->Attribute("bypassFindRegionAndUseGroup");
-      int bypassFindRegionAndUseGroup = 0;
+      std::optional<int> bypassFindRegionAndUseGroup;
       if (attr != nullptr) {
         bypassFindRegionAndUseGroup = std::stoi(attr);
       }
@@ -113,8 +113,8 @@ VelocityAwareRefinementSettings readVelocityAwareSettings(const tinyxml2::XMLDoc
         logInfo() << "rotated around z axis by " << cuboid.rotationZ
                   << "degree(s) counterclockwise from x axis.";
       }
-      if (bypassFindRegionAndUseGroup) {
-        logInfo() << "bypass findRegion and use group =" << bypassFindRegionAndUseGroup;
+      if (bypassFindRegionAndUseGroup.has_value()) {
+        logInfo() << "bypass findRegion and use group =" << *bypassFindRegionAndUseGroup;
       }
     }
     if (!settings.isVelocityAwareRefinementOn()) {

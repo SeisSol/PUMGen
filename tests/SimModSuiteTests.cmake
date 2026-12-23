@@ -139,6 +139,16 @@ pumgen_add_simmodsuite_test(
   xml-velocity RANKS 1 INPUT ball.smd ARGS --xml=${CMAKE_CURRENT_BINARY_DIR}/ball-velocity.xml
   EXPECT_TEXTS "MS_setMeshSize model 257 0 setCustomMeshSize" "size 1 0 0 is 1.79769e+308"
                "size 0 0 1 is 0.125" "size 0 0 -1 is 0.25")
+# the group 0, which is given for the whole refinement region
+file(READ ${CMAKE_CURRENT_BINARY_DIR}/ball-velocity.xml settings)
+string(REPLACE "${PUMGEN_TEST_FIXTURES}/velocity-material" "${from0}/velocity-material" settings
+               "${settings}")
+string(REPLACE "frequency=" "bypassFindRegionAndUseGroup=\"0\" frequency=" settings "${settings}")
+file(WRITE ${from0}/ball-velocity.xml "${settings}")
+pumgen_add_simmodsuite_test(
+  xml-velocity.group-0 RANKS 1 INPUT ball.smd ARGS --xml=${from0}/ball-velocity.xml
+  EXPECT_TEXTS "bypass findRegion and use group = 0" "size 1 0 0 is 1.79769e+308"
+               "size 0 0 1 is 0.125" "size 0 0 -1 is 0.125")
 
 # the counts are computed independently from the reference
 pumgen_add_simmodsuite_test(
