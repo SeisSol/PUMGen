@@ -21,11 +21,13 @@ jobs:
             cc: gcc
             cxx: g++
             build_type: Release
+          # with the reader for the netCDF format as well
           - name: gcc-debug-sanitizers
             cc: gcc
             cxx: g++
             build_type: Debug
             sanitizers: address,undefined
+            netcdf: true
           - name: clang-debug-sanitizers
             cc: clang
             cxx: clang++
@@ -64,7 +66,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -qq ninja-build clang libomp-dev openmpi-bin libopenmpi-dev \
-            hdf5-tools libhdf5-openmpi-dev libyaml-cpp-dev
+            hdf5-tools libhdf5-openmpi-dev libnetcdf-mpi-dev libyaml-cpp-dev
 
       - name: Install easi
         if: matrix.easi
@@ -95,6 +97,8 @@ jobs:
           -DSANITIZERS=${{ matrix.sanitizers }}
           -DCMAKE_CXX_FLAGS=${{ matrix.sanitizers && '-fno-sanitize-recover=undefined' || '' }}
           -DEASI=${{ matrix.easi && 'ON' || 'OFF' }}
+          -DNETCDF=${{ matrix.netcdf && 'ON' || 'OFF' }}
+          -DNetCDF_ROOT=/usr/lib/x86_64-linux-gnu/netcdf/mpi
           -DSIMMETRIX=${{ matrix.simmodsuite && 'ON' || 'OFF' }}
           -DSIMMETRIX_ROOT=${{ runner.temp }}/opt/${{ matrix.simmodsuite }}
           -DSIM_MPI=standin

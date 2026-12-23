@@ -5,7 +5,7 @@
 """Generate the mesh fixtures and the reference PUML files for the regression tests.
 
 Run from this directory: python3 generate.py
-Requires the gmsh Python API, numpy and h5py. The reference files are computed
+Requires the gmsh Python API, numpy, h5py and netCDF4. The reference files are computed
 from the gmsh model directly, i.e. independently of PUMGen.
 """
 
@@ -15,6 +15,7 @@ import struct
 
 import gmsh
 import h5py
+import netCDF4
 import numpy as np
 
 # local face numbering of a tetrahedron as used by SeisSol
@@ -164,6 +165,13 @@ def read_msh41_ascii(path):
         else:
             i += 1
     return nodes, cells
+
+
+def order_of_vertices(points):
+    """The order of the vertices where PUMGen joins those of several parts of a mesh: sorted by their
+    coordinates without the last four bits."""
+    rounded = (np.asarray(points, dtype="f8").view("u8") & np.uint64(0xFFFFFFFFFFFFFFF0)).view("f8")
+    return np.lexsort(rounded.T[::-1])
 
 
 def write_high_order_reference(path, mesh_file, linear_reference):
@@ -334,7 +342,7 @@ def generate_coarse():
         f.write(data[: data.index(b"$Elements") + 400])
 
     write_reference("coarse.puml.h5", "coarse-v41.msh")
-    write_reference("coarse-o2.puml.h5", "coarse-o2-v41.msh")
+    write_high_order_reference("coarse-o2.puml.h5", "coarse-o2-v41.msh", "coarse.puml.h5")
 
 
 def generate_periodic():
@@ -825,9 +833,7 @@ class StandInModel:
 
     def write_reference(self, path, order_regions):
         """The mesh whose elements are of order 2 in the given regions."""
-        # PUMGen sorts the vertices by their coordinates without the last four bits
-        rounded = (self.points.view("u8") & np.uint64(0xFFFFFFFFFFFFFFF0)).view("f8")
-        order = np.lexsort(rounded.T[::-1])
+        order = order_of_vertices(self.points)
         number = np.argsort(order)
         condition_of = {frozenset(v): self.conditions[face][1] for face, v in self.facets if self.conditions[face]}
         group_of = {tag: i for i, tag in enumerate(self.regions)}
@@ -983,6 +989,112 @@ def generate_arc():
     model.write_reference("arc-partly.puml.h5", [2])
 
 
+# the vertices of the sides of a tetrahedron in the netCDF format, in the order in which the
+# orientations of the sides count them, and which face of PUML every side is
+NETCDF_SIDES = [(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)]
+NETCDF_FACES = [0, 1, 3, 2]
+
+
+class NetCdfMesh:
+    """A mesh of tetrahedra in the format of older versions of SeisSol, which is divided into
+    partitions. What it says about the neighbours of the cells has been compared with the files of
+    cube_c, the generator which came with SeisSol.
+
+    conditions: the boundary conditions of every cell in the order of the faces of PUML
+    parts: the partition of every cell
+    """
+
+    def __init__(self, points, cells, groups, conditions, parts):
+        self.points = np.asarray(points, dtype="f8")
+        self.cells = np.asarray(cells)
+        self.groups = np.asarray(groups)
+        self.conditions = np.asarray(conditions)
+        self.parts = np.asarray(parts)
+        self.members = [np.flatnonzero(self.parts == p) for p in range(self.parts.max() + 1)]
+
+    def sides(self):
+        """The cells, with their sides, at every side; one or two."""
+        sides = {}
+        for c, cell in enumerate(self.cells):
+            for s, side in enumerate(NETCDF_SIDES):
+                sides.setdefault(frozenset(cell[list(side)]), []).append((c, s))
+        assert all(len(cells) <= 2 for cells in sides.values())
+        return sides
+
+    def write(self, path):
+        parts = len(self.members)
+        cells = max(len(members) for members in self.members)
+        local = np.concatenate([np.arange(len(members)) for members in self.members])
+        local[np.concatenate(self.members)] = local.copy()
+        values = {
+            name: np.zeros((parts, cells, 4), dtype="i4")
+            for name in ("vertices", "neighbors", "boundaries", "neighbor_sides", "side_orientations",
+                         "neighbor_ranks", "mpi_indices")
+        }
+        groups = np.zeros((parts, cells), dtype="i4")
+        vertices = [np.unique(self.cells[members]) for members in self.members]
+        coordinates = np.zeros((parts, max(len(v) for v in vertices), 3))
+        for p, members in enumerate(self.members):
+            values["vertices"][p, : len(members)] = np.searchsorted(vertices[p], self.cells[members])
+            values["boundaries"][p, : len(members)] = self.conditions[members][:, NETCDF_FACES]
+            groups[p, : len(members)] = self.groups[members]
+            coordinates[p, : len(vertices[p])] = self.points[vertices[p]]
+
+        # the sides between two partitions are numbered in both of them alike
+        exchanged = {}
+        for side in self.sides().values():
+            for (c, s), (d, t) in itertools.permutations(side) if len(side) == 2 else [side * 2]:
+                here, there = (self.parts[c], local[c], s), self.parts[d]
+                values["neighbor_ranks"][here] = there
+                # no neighbour in this partition: the number of its cells
+                values["neighbors"][here] = local[d] if d != c and here[0] == there else len(self.members[here[0]])
+                if d != c:
+                    values["neighbor_sides"][here] = t
+                    theirs = list(self.cells[d][list(NETCDF_SIDES[t])])
+                    values["side_orientations"][here] = theirs.index(self.cells[c][NETCDF_SIDES[s][0]])
+                if here[0] != there:
+                    pair = exchanged.setdefault((min(here[0], there), max(here[0], there)), {})
+                    values["mpi_indices"][here] = pair.setdefault(frozenset(side), len(pair))
+
+        with netCDF4.Dataset(path, "w", format="NETCDF4") as out:
+            out.createDimension("dimension", 3)
+            out.createDimension("partitions", parts)
+            out.createDimension("elements", cells)
+            out.createDimension("element_sides", 4)
+            out.createDimension("element_vertices_dim", 4)
+            out.createDimension("vertices", coordinates.shape[1])
+            out.createVariable("element_size", "i4", ("partitions",))[:] = [len(m) for m in self.members]
+            for name, data in values.items():
+                last = "element_vertices_dim" if name == "vertices" else "element_sides"
+                out.createVariable(f"element_{name}", "i4", ("partitions", "elements", last))[:] = data
+            out.createVariable("element_group", "i4", ("partitions", "elements"))[:] = groups
+            out.createVariable("vertex_size", "i4", ("partitions",))[:] = [len(v) for v in vertices]
+            out.createVariable("vertex_coordinates", "f8", ("partitions", "vertices", "dimension"))[:] = coordinates
+
+    def write_reference(self, path):
+        order = order_of_vertices(self.points)
+        cells = np.concatenate(self.members)
+        with h5py.File(path, "w") as out:
+            out.create_dataset("connect", data=np.argsort(order)[self.cells[cells]].astype("<u8"))
+            out.create_dataset("geometry", data=self.points[order].astype("<f8"))
+            out.create_dataset("group", data=self.groups[cells].astype("<i4"))
+            packed = (self.conditions[cells] << np.array([0, 8, 16, 24])).sum(axis=1)
+            out.create_dataset("boundary", data=packed.astype("<i4"))
+
+
+def generate_netcdf():
+    """The coarse mesh, in five partitions of different sizes."""
+    gmsh.clear()
+    gmsh.open("coarse-v41.msh")
+    points, cells, groups, boundary = reference_data()
+    conditions = (boundary[:, None] >> np.array([0, 8, 16, 24])) & 0xFF
+    parts = np.digitize(points[cells][:, :, 0].mean(axis=1), [0.35, 0.95, 1.25, 1.7])
+    mesh = NetCdfMesh(points, cells, groups, conditions, parts)
+    print("netCDF: cells per partition:", [len(members) for members in mesh.members])
+    mesh.write("coarse.nc")
+    mesh.write_reference("coarse-netcdf.puml.h5")
+
+
 def write_vtkhdf_reference(path, linear_reference):
     """Reference of the VTKHDF view of a mesh of tetrahedra: its datasets and the view's cells."""
     with h5py.File(linear_reference, "r") as linear, h5py.File(path, "w") as out:
@@ -1010,6 +1122,7 @@ def main():
     generate_tetrahedron()
     generate_ball()
     generate_arc()
+    generate_netcdf()
     gmsh.finalize()
 
 

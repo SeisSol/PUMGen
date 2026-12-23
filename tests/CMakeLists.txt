@@ -357,6 +357,18 @@ pumgen_add_test(msh4.coarse.vtkhdf.np2 RANKS 2 SOURCE msh4 INPUT coarse-v41.msh
 pumgen_add_test(msh4.coarse.vtkhdf.compact.np3 RANKS 3 SOURCE msh4 INPUT coarse-v41.msh
                 REFERENCE coarse-vtkhdf.puml.h5 VTKHDF ARGS --vtkhdf --compactify-datatypes)
 
+# a mesh in five partitions in the netCDF format of older versions of SeisSol, whose vertices the
+# partitions share; with seven ranks, two have no partition
+if(NETCDF)
+  foreach(ranks 1 2 3 7)
+    pumgen_add_test(netcdf.coarse.np${ranks} RANKS ${ranks} SOURCE netcdf INPUT coarse.nc
+                    REFERENCE coarse-netcdf.puml.h5)
+  endforeach()
+else()
+  pumgen_add_test(netcdf.unavailable RANKS 1 SOURCE netcdf INPUT coarse.nc
+                  EXPECT_ERROR "netCDF is not supported in this version")
+endif()
+
 # the models of SimModeler
 if(SIMMETRIX AND EXISTS "${SIMMETRIX_INCLUDE_DIR}/SimStandIn.h")
   include(SimModSuiteTests.cmake)
