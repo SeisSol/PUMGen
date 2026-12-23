@@ -20,6 +20,17 @@
 
 namespace {
 
+/**
+ * Ends the program, as it has been compiled without the library for a source.
+ *
+ * @param option The option of CMake to compile it with the library
+ */
+[[maybe_unused]] MeshInput failWithout(const char* library, const char* option) {
+  logError() << "PUMGen has been compiled without" << library
+             << ", which this source needs. Configure it with" << option << "to use the source.";
+  return {};
+}
+
 MeshInput meshModel([[maybe_unused]] SimModSuiteOptions options,
                     [[maybe_unused]] const std::string& model) {
 #ifdef USE_SIMMOD
@@ -29,8 +40,7 @@ MeshInput meshModel([[maybe_unused]] SimModSuiteOptions options,
   auto mesh = suite->takeMesh();
   return {std::move(mesh), std::move(suite)};
 #else
-  logError() << "SimModSuite is not supported in this version.";
-  return {};
+  return failWithout("SimModSuite", "-DSIMMETRIX=ON");
 #endif
 }
 
@@ -48,16 +58,13 @@ MeshInput readMesh(const MeshSourceOptions& options, MPI_Comm comm) {
 #ifdef USE_NETCDF
     return {puml::readNetCdf(options.file, comm), nullptr};
 #else
-    logError() << "netCDF is not supported in this version";
-    return {};
+    return failWithout("netCDF", "-DNETCDF=ON");
 #endif
   case MeshSource::Apf:
 #ifdef USE_SCOREC
     return {puml::readApf(options.file), nullptr};
 #else
-    logError() << "This version of PUMgen has been compiled without SCOREC. Hence, the APF format "
-                  "is not available.";
-    return {};
+    return failWithout("PUMI", "-DSCOREC=ON");
 #endif
   case MeshSource::SimModSuite:
     return meshModel(options.simModSuite, options.file);

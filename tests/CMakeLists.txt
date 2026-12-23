@@ -520,7 +520,7 @@ if(NETCDF)
                   EXPECT_ERROR "has the vertex 100 , but the partition only has 5 vertices")
 else()
   pumgen_add_test(netcdf.unavailable RANKS 1 SOURCE netcdf INPUT coarse.nc
-                  EXPECT_ERROR "netCDF is not supported in this version")
+                  EXPECT_ERROR "compiled without netCDF , which this source needs.*-DNETCDF=ON")
 endif()
 
 # a periodic mesh in the format of PUMI, which has one file per rank
@@ -531,12 +531,15 @@ if(SCOREC)
                   REFERENCE periodic-apf.puml.h5 IDENTIFY)
 else()
   pumgen_add_test(apf.unavailable RANKS 1 SOURCE apf INPUT periodic-1part-.smb
-                  EXPECT_ERROR "has been compiled without SCOREC")
+                  EXPECT_ERROR "compiled without PUMI , which this source needs.*-DSCOREC=ON")
 endif()
 
 # the models of SimModeler
 if(SIMMETRIX AND EXISTS "${SIMMETRIX_INCLUDE_DIR}/SimStandIn.h")
   include(SimModSuiteTests.cmake)
+elseif(NOT SIMMETRIX)
+  pumgen_add_test(simmodsuite.unavailable RANKS 1 SOURCE simmodsuite INPUT ball.smd
+                  EXPECT_ERROR "compiled without SimModSuite , which this source needs.*-DSIMMETRIX=ON")
 endif()
 
 # PUML reads converted meshes, if a checkout of PUML2 is given which reads meshes of several kinds

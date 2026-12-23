@@ -60,8 +60,8 @@ void checkVelocity([[maybe_unused]] const std::string& settingsFile,
 #ifdef USE_EASI
   checkVelocityAwareMeshSize(settingsFile, cells, groups, comm);
 #else
-  logError() << "This version of PUMGen has been compiled without easi; hence, --velocity-check "
-                "is not available.";
+  logError() << "PUMGen has been compiled without easi, which --velocity-check needs. Configure it "
+                "with -DEASI=ON to use the option.";
 #endif
 }
 
