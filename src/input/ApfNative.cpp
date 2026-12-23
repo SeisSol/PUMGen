@@ -20,6 +20,8 @@
 
 #include "utils/logger.h"
 
+namespace puml {
+
 namespace {
 
 // from version 3 on, PUMI communicates through an object; its C interface has moved to this header
@@ -68,7 +70,8 @@ apf::MeshTag* findTag(apf::Mesh2* mesh, const char* name) {
 
 } // namespace
 
-puml::Mesh readApfMesh(const std::string& file) {
+Mesh readApf(const std::string& file) {
+  logInfo() << "Using APF native format";
   constexpr std::size_t CellVertices = 4;
   constexpr std::size_t CellFaces = 4;
 
@@ -84,7 +87,7 @@ puml::Mesh readApfMesh(const std::string& file) {
   apf::GlobalNumbering* vertexNumbers = apf::makeGlobal(apf::numberOwnedNodes(source, "vertices"));
   apf::synchronize(vertexNumbers);
 
-  auto mesh = puml::tetrahedra(apf::countOwned(source, 3), apf::countOwned(source, 0));
+  auto mesh = tetrahedra(apf::countOwned(source, 3), apf::countOwned(source, 0));
 
   iterate(source, 3, [&](std::size_t cell, apf::MeshEntity* element) {
     if (source->getType(element) != apf::Mesh::TET) {
@@ -133,3 +136,5 @@ puml::Mesh readApfMesh(const std::string& file) {
   apf::destroyMesh(source);
   return mesh;
 }
+
+} // namespace puml

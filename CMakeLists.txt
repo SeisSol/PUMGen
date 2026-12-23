@@ -45,11 +45,16 @@ endif()
 # Everything but the command line driver lives in a library, which the tests link as well.
 add_library(pumgen-core STATIC
   ${CMAKE_CURRENT_SOURCE_DIR}/src/meshreader/GambitReader.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/meshreader/ParallelGambitReader.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/mesh/CellType.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/mesh/DistributeMesh.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/mesh/FaceKey.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/mesh/MeshSummary.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/mesh/PhysicalName.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/mesh/QuadraticCell.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/meshreader/GMSHBuilder.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/meshreader/GMSHParser.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/meshreader/GMSHReader.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/meshreader/GMSH2Parser.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/meshreader/GMSH4Parser.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/meshreader/MshInput.cpp
@@ -81,7 +86,6 @@ if (NETCDF)
   find_package(NetCDF REQUIRED)
   target_sources(pumgen-core PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/input/NetCDFMesh.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/input/NetCDFPartition.cpp
   )
   target_include_directories(pumgen-core PUBLIC ${NetCDF_INCLUDE_DIRS})
   target_link_libraries(pumgen-core PUBLIC ${NetCDF_LIBRARY})

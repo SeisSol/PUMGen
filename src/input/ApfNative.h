@@ -11,11 +11,15 @@
 
 #include "mesh/Mesh.h"
 
+namespace puml {
+
 /**
  * Reads a mesh of tetrahedra in the format of PUMI/APF (.smb), which has to consist of one part per
  * rank. The groups are in the tag "group" of its cells, the boundary conditions in the tag
  * "boundary condition" of its faces. Collective among all ranks.
  */
-puml::Mesh readApfMesh(const std::string& file);
+Mesh readApf(const std::string& file);
+
+} // namespace puml
 
 #endif // PUMGEN_SRC_INPUT_APFNATIVE_H_

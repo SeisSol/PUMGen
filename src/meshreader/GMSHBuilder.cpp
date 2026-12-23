@@ -5,13 +5,12 @@
 #include "GMSHBuilder.h"
 
 #include <algorithm>
+#include <limits>
 #include <numeric>
 #include <set>
 #include <stdexcept>
-#include <string>
+#include <utility>
 
-#include "helper/Distributor.h"
-#include "helper/MPIConvenience.h"
 #include "utils/logger.h"
 
 namespace puml {
@@ -65,7 +64,7 @@ void GMSHBuilder::addElement(long type, long tag, long* node, std::size_t numNod
     cellNodes.insert(cellNodes.end(), node, node + numNodes);
     groups.push_back(static_cast<int>(tag));
   } else if (element.kind == GmshElementType::Kind::Face) {
-    Face face;
+    FaceKey face;
     face.fill(NoVertex);
     std::copy_n(node, element.faceVertices, face.begin());
     std::sort(face.begin(), face.end());
@@ -186,14 +185,14 @@ Mesh prepareMesh(GMSHBuilder& builder) {
     std::iota(byVertices.begin(), byVertices.end(), 0);
     for (const auto& face : builder.facets) {
       for (const auto vertex : face) {
-        if (vertex != GMSHBuilder::NoVertex) {
+        if (vertex != NoVertex) {
           onBoundary[vertex] = 1;
         }
       }
     }
     std::sort(byVertices.begin(), byVertices.end(),
               [&](std::size_t a, std::size_t b) { return builder.facets[a] < builder.facets[b]; });
-    const auto less = [&](std::size_t facet, const GMSHBuilder::Face& face) {
+    const auto less = [&](std::size_t facet, const FaceKey& face) {
       return builder.facets[facet] < face;
     };
 
@@ -215,17 +214,12 @@ Mesh prepareMesh(GMSHBuilder& builder) {
         continue;
       }
       for (std::size_t f = 0; f < shape.faceCount; ++f) {
-        GMSHBuilder::Face face;
-        face.fill(GMSHBuilder::NoVertex);
-        bool candidate = true;
-        for (std::size_t k = 0; k < shape.faceVertexCount[f]; ++k) {
-          face[k] = nodes[shape.faceVertices[f][k]];
-          candidate = candidate && onBoundary[face[k]] != 0;
-        }
-        if (!candidate) {
+        const auto* corners = shape.faceVertices[f].data();
+        if (!std::all_of(corners, corners + shape.faceVertexCount[f],
+                         [&](std::size_t k) { return onBoundary[nodes[k]] != 0; })) {
           continue;
         }
-        std::sort(face.begin(), face.end());
+        const auto face = faceKey(shape, f, nodes);
         const auto match = std::lower_bound(byVertices.begin(), byVertices.end(), face, less);
         if (match == byVertices.end() || builder.facets[*match] != face) {
           continue;
@@ -270,133 +264,6 @@ Mesh prepareMesh(GMSHBuilder& builder) {
   mesh.groups = std::move(builder.groups);
   mesh.physicalNames = std::move(builder.physicalNames);
   return mesh;
-}
-
-namespace {
-template <typename T> MPI_Datatype bytesOf() {
-  MPI_Datatype type;
-  MPI_Type_contiguous(static_cast<int>(sizeof(T)), MPI_BYTE, &type);
-  MPI_Type_commit(&type);
-  return type;
-}
-
-/**
- * Scatters the rows of an array of width values each, as getChunksize splits them, and releases
- * the array on rank 0.
- */
-template <typename T>
-void scatterRows(std::vector<T>& global, std::vector<T>& local, std::uint64_t rows,
-                 std::size_t width, MPI_Comm comm) {
-  int rank = 0;
-  int size = 1;
-  MPI_Comm_rank(comm, &rank);
-  MPI_Comm_size(comm, &size);
-  std::vector<std::size_t> counts(size);
-  std::vector<std::size_t> displs(size + 1, 0);
-  for (int r = 0; r < size; ++r) {
-    counts[r] = width * getChunksize(rows, r, size);
-    displs[r + 1] = displs[r] + counts[r];
-  }
-  local.resize(counts[rank]);
-  auto type = bytesOf<T>();
-  largeScatterv(global.data(), counts.data(), displs.data(), type, local.data(), local.size(), type,
-                0, comm);
-  MPI_Type_free(&type);
-  release(global);
-}
-
-/**
- * Scatters an array holding a different number of values per row, whose count per row rank 0
- * knows, and releases it on rank 0.
- */
-template <typename T, typename CountF>
-void scatterRagged(std::vector<T>& global, std::vector<T>& local, std::uint64_t rows,
-                   CountF&& countOf, MPI_Comm comm) {
-  int rank = 0;
-  int size = 1;
-  MPI_Comm_rank(comm, &rank);
-  MPI_Comm_size(comm, &size);
-  std::vector<std::size_t> counts(size, 0);
-  std::vector<std::size_t> displs(size + 1, 0);
-  if (rank == 0) {
-    std::size_t row = 0;
-    for (int r = 0; r < size; ++r) {
-      for (std::size_t i = 0; i < getChunksize(rows, r, size); ++i, ++row) {
-        counts[r] += countOf(row);
-      }
-      displs[r + 1] = displs[r] + counts[r];
-    }
-  }
-  std::uint64_t mine = 0;
-  static_assert(sizeof(std::size_t) == sizeof(std::uint64_t));
-  MPI_Scatter(counts.data(), 1, MPI_UINT64_T, &mine, 1, MPI_UINT64_T, 0, comm);
-  local.resize(mine);
-  auto type = bytesOf<T>();
-  largeScatterv(global.data(), counts.data(), displs.data(), type, local.data(), local.size(), type,
-                0, comm);
-  MPI_Type_free(&type);
-  release(global);
-}
-} // namespace
-
-Mesh distributeMesh(Mesh&& mesh, MPI_Comm comm) {
-  int rank = 0;
-  int size = 1;
-  MPI_Comm_rank(comm, &rank);
-  MPI_Comm_size(comm, &size);
-  if (size == 1) {
-    return std::move(mesh);
-  }
-
-  std::array<std::uint64_t, 4> sizes{mesh.cellCount(), mesh.vertexCount(),
-                                     mesh.identify.empty() ? 0U : 1U,
-                                     mesh.orders.empty() ? 0U : 1U};
-  MPI_Bcast(sizes.data(), static_cast<int>(sizes.size()), MPI_UINT64_T, 0, comm);
-  const auto cells = sizes[0];
-  const auto vertices = sizes[1];
-
-  Mesh local;
-  broadcastPhysicalNames(mesh.physicalNames, 0, comm);
-  local.physicalNames = std::move(mesh.physicalNames);
-
-  // the counts of the ragged arrays follow from the kinds (and orders) of the cells, which are
-  // distributed first
-  std::vector<std::size_t> vertexCounts;
-  std::vector<std::size_t> faceCounts;
-  std::vector<std::size_t> highOrderCounts;
-  if (rank == 0) {
-    vertexCounts.resize(cells);
-    faceCounts.resize(cells);
-    highOrderCounts.resize(sizes[3] != 0 ? cells : 0);
-    for (std::size_t cell = 0; cell < cells; ++cell) {
-      const auto type = mesh.cellTypes[cell];
-      vertexCounts[cell] = shapeOf(type).vertexCount;
-      faceCounts[cell] = shapeOf(type).faceCount;
-      if (sizes[3] != 0) {
-        highOrderCounts[cell] = 3 * (nodesOf(type, mesh.orders[cell]) - vertexCounts[cell]);
-      }
-    }
-  }
-
-  scatterRows(mesh.cellTypes, local.cellTypes, cells, 1, comm);
-  scatterRagged(
-      mesh.connectivity, local.connectivity, cells,
-      [&](std::size_t cell) { return vertexCounts[cell]; }, comm);
-  scatterRows(mesh.groups, local.groups, cells, 1, comm);
-  scatterRagged(
-      mesh.boundaries, local.boundaries, cells, [&](std::size_t cell) { return faceCounts[cell]; },
-      comm);
-  if (sizes[3] != 0) {
-    scatterRows(mesh.orders, local.orders, cells, 1, comm);
-    scatterRagged(
-        mesh.highOrderGeometry, local.highOrderGeometry, cells,
-        [&](std::size_t cell) { return highOrderCounts[cell]; }, comm);
-  }
-  scatterRows(mesh.geometry, local.geometry, vertices, 3, comm);
-  if (sizes[2] != 0) {
-    scatterRows(mesh.identify, local.identify, vertices, 1, comm);
-  }
-  return local;
 }
 
 } // namespace puml

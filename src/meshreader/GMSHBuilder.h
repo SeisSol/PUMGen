@@ -5,17 +5,17 @@
 #ifndef PUMGEN_SRC_MESHREADER_GMSHBUILDER_H_
 #define PUMGEN_SRC_MESHREADER_GMSHBUILDER_H_
 
-#include <mpi.h>
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
+#include <string>
 #include <vector>
 
 #include "GMSHMeshBuilder.h"
 #include "mesh/CellType.h"
+#include "mesh/FaceKey.h"
 #include "mesh/Mesh.h"
+#include "mesh/PhysicalName.h"
 
 namespace puml {
 
@@ -25,10 +25,6 @@ namespace puml {
  */
 class GMSHBuilder : public GMSHMeshBuilder {
   public:
-  /** Fills up the faces of three vertices */
-  static constexpr std::uint64_t NoVertex = std::numeric_limits<std::uint64_t>::max();
-  using Face = std::array<std::uint64_t, MaxFaceVertices>;
-
   std::vector<std::array<double, 3>> vertices;
   std::vector<std::size_t> identify;
 
@@ -38,8 +34,8 @@ class GMSHBuilder : public GMSHMeshBuilder {
   std::vector<std::uint64_t> cellNodes;
   std::vector<int> groups;
 
-  /** The vertices of the faces of the surface mesh, sorted */
-  std::vector<Face> facets;
+  /** The faces of the surface mesh */
+  std::vector<FaceKey> facets;
   std::vector<int> bcs;
 
   std::vector<PhysicalName> physicalNames;
@@ -66,12 +62,6 @@ class GMSHBuilder : public GMSHMeshBuilder {
  * the surface mesh are assigned to the faces of the cells.
  */
 Mesh prepareMesh(GMSHBuilder& builder);
-
-/**
- * Sends every rank its part of the mesh rank 0 holds: the chunks of getChunksize of the cells and
- * of the vertices. Collective.
- */
-Mesh distributeMesh(Mesh&& mesh, MPI_Comm comm);
 
 } // namespace puml
 

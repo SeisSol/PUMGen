@@ -21,10 +21,9 @@ MPI_TEST_CASE("The vertex filter merges duplicates, also with a rank without ver
     vertices.insert(vertices.end(), {1.0 * key, 2.0 * key, 3.0 * key});
   }
 
-  ParallelVertexFilter filter(test_comm);
-  filter.filter(keys[test_rank].size(), vertices);
+  const auto filtered = filterVertices(vertices, test_comm);
 
-  std::size_t unique = filter.numLocalVertices();
+  std::size_t unique = filtered.coordinates.size() / 3;
   MPI_Allreduce(MPI_IN_PLACE, &unique, 1, tndm::mpi_type_t<std::size_t>(), MPI_SUM, test_comm);
   CHECK(unique == 5);
 
@@ -33,7 +32,7 @@ MPI_TEST_CASE("The vertex filter merges duplicates, also with a rank without ver
   mine.fill(~std::size_t{0});
   for (std::size_t i = 0; i < keys[test_rank].size(); ++i) {
     mine[2 * i] = keys[test_rank][i];
-    mine[2 * i + 1] = filter.globalIds()[i];
+    mine[2 * i + 1] = filtered.ids[i];
   }
   std::array<std::size_t, 24> all{};
   MPI_Allgather(mine.data(), 8, tndm::mpi_type_t<std::size_t>(), all.data(), 8,

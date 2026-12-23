@@ -10,201 +10,202 @@
 #include <netcdf_par.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <vector>
 
-#include "NetCDFPartition.h"
 #include "ParallelVertexFilter.h"
 #include "helper/Distributor.h"
 #include "utils/logger.h"
 
+namespace puml {
+
 namespace {
 
+constexpr std::size_t CellVertices = 4;
+constexpr std::size_t CellFaces = 4;
+
+/** The side of the format which every face of a tetrahedron is */
+constexpr std::array<std::size_t, CellFaces> SideOfFace = {0, 1, 3, 2};
+
 void checkNcError(int error) {
-  if (error != NC_NOERR)
+  if (error != NC_NOERR) {
     logError() << "Error while reading netCDF file:" << nc_strerror(error);
+  }
 }
 
 /**
- * Switch to collective access for a netCDf variable
+ * A netCDF file which all ranks of a communicator read together.
  */
-void collectiveAccess(int ncFile, int ncVar) {
-  checkNcError(nc_var_par_access(ncFile, ncVar, NC_COLLECTIVE));
+class NetCdfFile {
+  public:
+  NetCdfFile(const std::string& name, MPI_Comm comm) {
+    checkNcError(nc_open_par(name.c_str(), NC_MPIIO, comm, MPI_INFO_NULL, &id));
+  }
+  ~NetCdfFile() { checkNcError(nc_close(id)); }
+  NetCdfFile(const NetCdfFile&) = delete;
+  NetCdfFile& operator=(const NetCdfFile&) = delete;
+
+  [[nodiscard]] std::size_t dimension(const char* name) const {
+    int dimension = 0;
+    checkNcError(nc_inq_dimid(id, name, &dimension));
+    std::size_t length = 0;
+    checkNcError(nc_inq_dimlen(id, dimension, &length));
+    return length;
+  }
+
+  [[nodiscard]] std::optional<int> findVariable(const char* name) const {
+    int variable = 0;
+    if (nc_inq_varid(id, name, &variable) != NC_NOERR) {
+      return std::nullopt;
+    }
+    checkNcError(nc_var_par_access(id, variable, NC_COLLECTIVE));
+    return variable;
+  }
+
+  [[nodiscard]] int variable(const char* name) const {
+    int variable = 0;
+    checkNcError(nc_inq_varid(id, name, &variable));
+    checkNcError(nc_var_par_access(id, variable, NC_COLLECTIVE));
+    return variable;
+  }
+
+  // The rows of a partition
+
+  [[nodiscard]] std::size_t readSize(int variable, std::size_t partition) const {
+    unsigned int size = 0;
+    checkNcError(nc_get_var1_uint(id, variable, &partition, &size));
+    return size;
+  }
+
+  void read(int variable, std::size_t partition, std::size_t rows, std::size_t columns,
+            std::vector<int>& values) const {
+    values.resize(rows * columns);
+    const std::array<std::size_t, 3> start{partition, 0, 0};
+    const std::array<std::size_t, 3> count{1, rows, columns};
+    checkNcError(nc_get_vara_int(id, variable, start.data(), count.data(), values.data()));
+  }
+
+  void read(int variable, std::size_t partition, std::size_t rows, std::size_t columns,
+            std::vector<double>& values) const {
+    values.resize(rows * columns);
+    const std::array<std::size_t, 3> start{partition, 0, 0};
+    const std::array<std::size_t, 3> count{1, rows, columns};
+    checkNcError(nc_get_vara_double(id, variable, start.data(), count.data(), values.data()));
+  }
+
+  private:
+  int id = 0;
+};
+
+/** A partition with its own numbering of its vertices */
+struct Partition {
+  std::size_t cells = 0;
+  std::size_t vertices = 0;
+  std::vector<int> cellVertices;
+  /** The boundary condition of every side */
+  std::vector<int> boundaries;
+  /** Empty if the file has no groups */
+  std::vector<int> groups;
+  std::vector<double> coordinates;
+};
+
+std::vector<Partition> readPartitions(const NetCdfFile& file, std::size_t first, std::size_t count,
+                                      std::size_t maxCount) {
+  const auto cellCount = file.variable("element_size");
+  const auto cellVertices = file.variable("element_vertices");
+  const auto boundaries = file.variable("element_boundaries");
+  const auto groups = file.findVariable("element_group");
+  if (!groups.has_value()) {
+    logWarning() << "No group found, using group 0 for all elements";
+  }
+  const auto vertexCount = file.variable("vertex_size");
+  const auto coordinates = file.variable("vertex_coordinates");
+
+  logInfo() << "Reading netCDF file";
+  std::vector<Partition> partitions(count);
+  // all ranks take part in the same number of reads; those with fewer partitions repeat some
+  for (std::size_t i = 0; i < maxCount; ++i) {
+    auto& partition = partitions[i % count];
+    const auto index = first + i % count;
+    partition.cells = file.readSize(cellCount, index);
+    file.read(cellVertices, index, partition.cells, CellVertices, partition.cellVertices);
+    file.read(boundaries, index, partition.cells, CellFaces, partition.boundaries);
+    if (groups.has_value()) {
+      file.read(*groups, index, partition.cells, 1, partition.groups);
+    }
+    partition.vertices = file.readSize(vertexCount, index);
+    file.read(coordinates, index, partition.vertices, 3, partition.coordinates);
+  }
+  return partitions;
+}
+
+/**
+ * Joins the partitions to one mesh. Collective among the ranks which have some.
+ */
+Mesh joinPartitions(const std::vector<Partition>& partitions, MPI_Comm comm) {
+  std::size_t cellCount = 0;
+  std::vector<double> coordinates;
+  for (const auto& partition : partitions) {
+    cellCount += partition.cells;
+    coordinates.insert(coordinates.end(), partition.coordinates.begin(),
+                       partition.coordinates.end());
+  }
+
+  logInfo() << "Running vertex filter";
+  auto filtered = filterVertices(coordinates, comm);
+  auto mesh = tetrahedra(cellCount, filtered.coordinates.size() / 3);
+  mesh.geometry = std::move(filtered.coordinates);
+
+  logInfo() << "Converting local to global vertex identifier";
+  std::size_t firstCell = 0;
+  std::size_t firstVertex = 0;
+  for (const auto& partition : partitions) {
+    for (std::size_t i = 0; i < partition.cellVertices.size(); ++i) {
+      mesh.connectivity[firstCell * CellVertices + i] =
+          filtered.ids[firstVertex + partition.cellVertices[i]];
+    }
+    for (std::size_t cell = 0; cell < partition.cells; ++cell) {
+      for (std::size_t face = 0; face < CellFaces; ++face) {
+        mesh.boundaries[(firstCell + cell) * CellFaces + face] =
+            partition.boundaries[cell * CellFaces + SideOfFace[face]];
+      }
+    }
+    std::copy(partition.groups.begin(), partition.groups.end(), mesh.groups.begin() + firstCell);
+    firstCell += partition.cells;
+    firstVertex += partition.vertices;
+  }
+  return mesh;
 }
 
 } // namespace
 
-puml::Mesh readNetCdfMesh(const std::string& meshFile, MPI_Comm comm) {
-  puml::Mesh mesh;
+Mesh readNetCdf(const std::string& file, MPI_Comm comm) {
+  logInfo() << "Using netCDF mesh";
   int rank = 0;
-  int nProcs = 1;
+  int size = 1;
   MPI_Comm_rank(comm, &rank);
-  MPI_Comm_size(comm, &nProcs);
+  MPI_Comm_size(comm, &size);
 
-  int ncFile;
-  checkNcError(nc_open_par(meshFile.c_str(), NC_MPIIO, comm, MPI_INFO_NULL, &ncFile));
+  const auto partitionCount = NetCdfFile(file, comm).dimension("partitions");
+  const auto [first, count] = getBlockRange(partitionCount, rank, size);
+  const auto maxCount = getBlockRange(partitionCount, 0, size).second;
 
-  // Get number of partitions
-  int ncDimPart;
-  checkNcError(nc_inq_dimid(ncFile, "partitions", &ncDimPart));
-  size_t nPartitions;
-  checkNcError(nc_inq_dimlen(ncFile, ncDimPart, &nPartitions));
-
-  // Local partitions; all ranks with partitions take part in the same number of reads
-  const auto [firstLocalPart, nLocalPart] = getBlockRange(nPartitions, rank, nProcs);
-  const std::size_t nMaxLocalPart = getBlockRange(nPartitions, 0, nProcs).second;
-
-  MPI_Comm commIO = MPI_COMM_NULL;
-  MPI_Comm_split(comm, (nLocalPart > 0 ? 0 : MPI_UNDEFINED), 0, &commIO);
-
-  // Reopen netCDF file with correct communicator
-  checkNcError(nc_close(ncFile));
-
-  if (nLocalPart > 0) {
-    checkNcError(nc_open_par(meshFile.c_str(), NC_MPIIO, commIO, MPI_INFO_NULL, &ncFile));
-  }
-
-  std::size_t nElements = 0;
-  std::size_t nVertices = 0;
-
-  if (nLocalPart > 0) {
-    std::vector<Partition> partitions(nLocalPart);
-
-    // Create netCDF variables
-    int ncVarElemSize;
-    checkNcError(nc_inq_varid(ncFile, "element_size", &ncVarElemSize));
-    collectiveAccess(ncFile, ncVarElemSize);
-
-    int ncVarElemVertices;
-    checkNcError(nc_inq_varid(ncFile, "element_vertices", &ncVarElemVertices));
-    collectiveAccess(ncFile, ncVarElemVertices);
-
-    int ncVarElemBoundaries;
-    checkNcError(nc_inq_varid(ncFile, "element_boundaries", &ncVarElemBoundaries));
-    collectiveAccess(ncFile, ncVarElemBoundaries);
-
-    int ncVarElemGroup;
-    bool useGroups = true;
-    if (nc_inq_varid(ncFile, "element_group", &ncVarElemGroup) != NC_NOERR) {
-      useGroups = false;
-      logWarning() << "No group found, using group 0 for all elements";
-    } else {
-      collectiveAccess(ncFile, ncVarElemGroup);
-    }
-
-    int ncVarVrtxSize;
-    checkNcError(nc_inq_varid(ncFile, "vertex_size", &ncVarVrtxSize));
-    collectiveAccess(ncFile, ncVarVrtxSize);
-
-    int ncVarVrtxCoords;
-    checkNcError(nc_inq_varid(ncFile, "vertex_coordinates", &ncVarVrtxCoords));
-    collectiveAccess(ncFile, ncVarVrtxCoords);
-
-    // Read elements
-    logInfo() << "Reading netCDF file";
-    for (std::size_t i = 0; i < nMaxLocalPart; i++) {
-      std::size_t j = i % nLocalPart;
-
-      // for now, each partition stays limited to about 2^31 maximum elements
-
-      size_t start[3] = {firstLocalPart + j, 0, 0};
-
-      // Element size
-      unsigned int size;
-      checkNcError(nc_get_var1_uint(ncFile, ncVarElemSize, start, &size));
-      partitions[j].setElemSize(size);
-
-      size_t count[3] = {1, size, 4};
-
-      // Elements
-      checkNcError(
-          nc_get_vara_int(ncFile, ncVarElemVertices, start, count, partitions[j].elements()));
-
-      // Boundaries and group
-      checkNcError(
-          nc_get_vara_int(ncFile, ncVarElemBoundaries, start, count, partitions[j].boundaries()));
-      if (useGroups)
-        checkNcError(nc_get_vara_int(ncFile, ncVarElemGroup, start, count, partitions[j].groups()));
-
-      // Vertex size
-      checkNcError(nc_get_var1_uint(ncFile, ncVarVrtxSize, start, &size));
-      partitions[j].setVrtxSize(size);
-
-      // Vertices
-      count[1] = size;
-      count[2] = 3;
-
-      checkNcError(
-          nc_get_vara_double(ncFile, ncVarVrtxCoords, start, count, partitions[j].vertices()));
-    }
-
-    checkNcError(nc_close(ncFile));
-
-    for (std::size_t i = 0; i < nLocalPart; i++) {
-      nElements += partitions[i].nElements();
-      nVertices += partitions[i].nVertices();
-    }
-
-    // Copy to the buffer
-    std::vector<std::size_t> elementsLocal(nElements * 4);
-    std::vector<double> verticesLocal(nVertices * 3);
-
-    std::size_t vertexOffset = 0;
-    for (std::size_t i = 0; i < nLocalPart; i++) {
-      std::copy_n(partitions[i].vertices(), partitions[i].nVertices() * 3,
-                  verticesLocal.begin() + vertexOffset * 3);
-      vertexOffset += partitions[i].nVertices();
-    }
-
-    logInfo() << "Running vertex filter";
-    ParallelVertexFilter filter(commIO);
-    filter.filter(nVertices, verticesLocal);
-
-    nVertices = filter.numLocalVertices();
-
-    mesh = puml::tetrahedra(nElements, nVertices);
-
-    std::copy_n(filter.localVertices().begin(), nVertices * 3, mesh.geometry.begin());
-
-    std::size_t elementOffset = 0;
-    vertexOffset = 0;
-    for (std::size_t i = 0; i < nLocalPart; i++) {
-#ifdef _OPENMP
-#pragma omp parallel for schedule(static)
-#endif
-      for (std::size_t j = 0; j < partitions[i].nElements() * 4; j++) {
-        elementsLocal[elementOffset * 4 + j] = partitions[i].elements()[j] + vertexOffset;
-      }
-
-      partitions[i].convertBoundary();
-
-#ifdef _OPENMP
-#pragma omp parallel for schedule(static)
-#endif
-      for (std::size_t j = 0; j < partitions[i].nElements(); ++j) {
-        for (int k = 0; k < 4; ++k) {
-          mesh.boundaries[(elementOffset + j) * 4 + k] = partitions[i].boundaries()[j * 4 + k];
-        }
-      }
-
-      std::copy_n(partitions[i].groups(), partitions[i].nElements(),
-                  mesh.groups.begin() + elementOffset);
-
-      elementOffset += partitions[i].nElements();
-      vertexOffset += partitions[i].nVertices();
-    }
-
-    logInfo() << "Converting local to global vertex identifier";
-#ifdef _OPENMP
-#pragma omp parallel for
-#endif
-    for (std::size_t i = 0; i < nElements * 4; i++) {
-      mesh.connectivity[i] = filter.globalIds()[elementsLocal[i]];
-    }
-  }
-
-  if (commIO != MPI_COMM_NULL) {
-    MPI_Comm_free(&commIO);
+  // only the ranks with partitions read the file
+  MPI_Comm readers = MPI_COMM_NULL;
+  MPI_Comm_split(comm, count > 0 ? 0 : MPI_UNDEFINED, 0, &readers);
+  Mesh mesh;
+  if (count > 0) {
+    const auto partitions = [&, first = first, count = count] {
+      const NetCdfFile openFile(file, readers);
+      return readPartitions(openFile, first, count, maxCount);
+    }();
+    mesh = joinPartitions(partitions, readers);
+    MPI_Comm_free(&readers);
   }
   return mesh;
 }
+
+} // namespace puml

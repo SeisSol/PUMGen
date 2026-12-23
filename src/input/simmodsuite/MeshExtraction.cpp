@@ -135,9 +135,10 @@ class Extraction {
     logInfo() << "Local vertices (with duplicates):" << count;
 
     // the parts share vertices
-    vertexFilter.filter(count, coordinates);
-    result.geometry = vertexFilter.localVertices();
-    logInfo() << "Local vertices (after filtering):" << vertexFilter.numLocalVertices();
+    auto filtered = filterVertices(coordinates, MPI_COMM_WORLD);
+    result.geometry = std::move(filtered.coordinates);
+    vertexIds = std::move(filtered.ids);
+    logInfo() << "Local vertices (after filtering):" << result.vertexCount();
   }
 
   /**
@@ -273,13 +274,12 @@ class Extraction {
     logError() << "A face with a boundary condition is none of the faces of the cell beside it";
   }
 
-  std::uint64_t globalIdOf(pVertex vertex) const {
-    return vertexFilter.globalIds()[EN_id((pEntity)vertex)];
-  }
+  std::uint64_t globalIdOf(pVertex vertex) const { return vertexIds[EN_id((pEntity)vertex)]; }
 
   pGModel model;
   pParMesh mesh;
-  ParallelVertexFilter vertexFilter;
+  /** The global number of every vertex of the rank */
+  std::vector<std::uint64_t> vertexIds;
   puml::Mesh result;
   /** Where the vertices and the faces of every cell start */
   std::vector<std::size_t> connectivityStart;

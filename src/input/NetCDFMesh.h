@@ -13,10 +13,14 @@
 
 #include "mesh/Mesh.h"
 
+namespace puml {
+
 /**
- * Reads a mesh of tetrahedra in the format for older versions of SeisSol, which stores the mesh in
- * partitions. Collective.
+ * Reads a mesh of tetrahedra in the netCDF format of older versions of SeisSol, which stores the
+ * mesh in partitions. Collective.
  */
-puml::Mesh readNetCdfMesh(const std::string& meshFile, MPI_Comm comm);
+Mesh readNetCdf(const std::string& file, MPI_Comm comm);
+
+} // namespace puml
 
 #endif // PUMGEN_SRC_INPUT_NETCDFMESH_H_

@@ -270,6 +270,23 @@ pumgen_add_test(gambit.nogroups.np3 RANKS 3 SOURCE gambit
                 INPUT ${PUMGEN_TEST_OUTPUT}/layered-nogroups.neu
                 EXPECT_OUTPUT "1597 elements belong to no group and get group 0")
 
+# an empty group before every group, and an empty set of faces before every set
+file(READ ${PUMGEN_TEST_FIXTURES}/layered.neu gambit)
+string(REPLACE "      1597         2         3" "      1597         4         6" gambit "${gambit}")
+set(header "       ELEMENT GROUP 2.0.0\n")
+string(REPLACE "${header}"
+               "${header}GROUP:          9 ELEMENTS:          0 MATERIAL:          0 NFLAGS:          1\n\
+                Empty group\n       0\nENDOFSECTION\n${header}" gambit "${gambit}")
+set(header "       BOUNDARY CONDITIONS 2.0.0\n")
+string(REPLACE "${header}" "${header}              EmptySet9       1       0       0       6\n\
+ENDOFSECTION\n${header}" gambit "${gambit}")
+file(WRITE ${PUMGEN_TEST_OUTPUT}/layered-emptygroups.neu "${gambit}")
+foreach(ranks 1 3)
+  pumgen_add_test(gambit.emptygroups.np${ranks} RANKS ${ranks} SOURCE gambit
+                  INPUT ${PUMGEN_TEST_OUTPUT}/layered-emptygroups.neu REFERENCE layered.puml.h5
+                  TOLERANCE 1e-9)
+endforeach()
+
 # the XDMF file: the cells of a higher-order mesh with their vertices only, the precision of
 # compacted integers, and the file name next to an output in a directory whose name ends in .h5
 pumgen_add_test(
