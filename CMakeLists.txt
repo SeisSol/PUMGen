@@ -61,9 +61,11 @@ add_library(pumgen-core STATIC
   src/input/MeshSource.cpp
   src/mesh/CellType.cpp
   src/mesh/CellVertices.cpp
+  src/mesh/ConditionCounts.cpp
   src/mesh/DistributeMesh.cpp
   src/mesh/FaceKey.cpp
   src/mesh/Identification.cpp
+  src/mesh/MeshCheck.cpp
   src/mesh/MeshSummary.cpp
   src/mesh/ParallelVertexFilter.cpp
   src/mesh/PhysicalName.cpp

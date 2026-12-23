@@ -14,11 +14,11 @@ file(MAKE_DIRECTORY ${PUMGEN_TEST_OUTPUT})
 # pumgen_add_test(<name> RANKS <n> SOURCE <source> INPUT <fixture>
 #                 [REFERENCE <fixture> [TOLERANCE <tolerance>] [IDENTIFY] [HIGHORDER] [MIXED] [VTKHDF]]
 #                 [EXPECT_OUTPUT <regex>] [EXPECT_ERROR <regex>] [EXPECT_TEXTS <text>...]
-#                 [OUTPUT <file>] [EXPECT_XDMF <regex>] [ARGS <argument>...]
-#                 [ENVIRONMENT <variable>=<value>...])
+#                 [REJECT_OUTPUT <regex>] [OUTPUT <file>] [EXPECT_XDMF <regex>]
+#                 [ARGS <argument>...] [ENVIRONMENT <variable>=<value>...])
 function(pumgen_add_test name)
   cmake_parse_arguments(PARSE_ARGV 1 TEST "IDENTIFY;HIGHORDER;MIXED;VTKHDF"
-                        "RANKS;SOURCE;INPUT;OUTPUT;REFERENCE;TOLERANCE;EXPECT_OUTPUT;EXPECT_ERROR;EXPECT_XDMF"
+                        "RANKS;SOURCE;INPUT;OUTPUT;REFERENCE;TOLERANCE;EXPECT_OUTPUT;REJECT_OUTPUT;EXPECT_ERROR;EXPECT_XDMF"
                         "ARGS;EXPECT_TEXTS;ENVIRONMENT")
   set(output ${PUMGEN_TEST_OUTPUT}/${name}.puml.h5)
   if(DEFINED TEST_OUTPUT)
@@ -47,6 +47,9 @@ function(pumgen_add_test name)
   set(script_args -DCOMMAND=${command} -DOUTPUT=${output})
   if(DEFINED TEST_EXPECT_OUTPUT)
     list(APPEND script_args "-DEXPECT_OUTPUT=${TEST_EXPECT_OUTPUT}")
+  endif()
+  if(DEFINED TEST_REJECT_OUTPUT)
+    list(APPEND script_args "-DREJECT_OUTPUT=${TEST_REJECT_OUTPUT}")
   endif()
   if(DEFINED TEST_EXPECT_TEXTS)
     string(REPLACE ";" "|" texts "${TEST_EXPECT_TEXTS}")
@@ -94,7 +97,7 @@ set_tests_properties(reader.buffer-boundaries PROPERTIES ENVIRONMENT "ASAN_OPTIO
 add_executable(pumgen_unit_tests unit/Main.cpp unit/DistributorTest.cpp unit/BoundaryTest.cpp
                                  unit/VertexFilterTest.cpp unit/GMSHTypesTest.cpp
                                  unit/CellTypeTest.cpp unit/QuadraticCellTest.cpp
-                                 unit/IdentificationTest.cpp)
+                                 unit/IdentificationTest.cpp unit/MeshCheckTest.cpp)
 if(SIMMETRIX)
   target_sources(pumgen_unit_tests PRIVATE unit/AttributesTest.cpp)
 endif()
@@ -307,6 +310,40 @@ pumgen_add_test(msh4.tiny.xdmf-path RANKS 1 SOURCE msh4 INPUT tiny-v41.msh
 pumgen_add_test(msh2.tiny-duplicateface RANKS 1 SOURCE msh2 INPUT tiny-duplicateface-v22.msh
                 EXPECT_ERROR "exists multiple times in the surface mesh")
 
+# what the check of the mesh says about a mesh without defects, and about some with defects, which are
+# only written if this is wanted
+pumgen_add_test(
+  msh4.coarse.check.np3 RANKS 3 SOURCE msh4 INPUT coarse-v41.msh REJECT_OUTPUT "SeisSol"
+  EXPECT_TEXTS "Boundary conditions of the outer faces: 1 (42), 5 (142)"
+               "Boundary conditions of the inner faces: 3 (44)")
+file(READ ${PUMGEN_TEST_FIXTURES}/tiny-v22.msh tiny)
+string(REPLACE "1 4 2 7 1 1 2 3 4" "1 4 2 7 1 2 1 3 4" mirrored "${tiny}")
+file(WRITE ${PUMGEN_TEST_OUTPUT}/tiny-mirrored.msh "${mirrored}")
+pumgen_add_test(msh2.tiny-mirrored RANKS 1 SOURCE msh2
+                INPUT ${PUMGEN_TEST_OUTPUT}/tiny-mirrored.msh
+                EXPECT_ERROR "negative volume.*The mesh has not been written")
+pumgen_add_test(
+  msh2.tiny-mirrored.warning.np3 RANKS 3 SOURCE msh2
+  INPUT ${PUMGEN_TEST_OUTPUT}/tiny-mirrored.msh ARGS --mesh-check=warning
+  EXPECT_TEXTS "whose vertices are in the order of a mirrored cell: 1, cell 0 at (0.25, 0.25, 0.25)"
+               "Outer faces whose boundary condition (0, 3, or from 65 on) needs two cells: 4, e.g."
+               "face 0 of cell 0 at (0.33333333, 0.33333333, 0)" "Finished successfully")
+pumgen_add_test(msh2.tiny-mirrored.none RANKS 1 SOURCE msh2
+                INPUT ${PUMGEN_TEST_OUTPUT}/tiny-mirrored.msh ARGS --mesh-check=none
+                REJECT_OUTPUT "negative volume|Boundary conditions of")
+string(REPLACE "1 4 2 7 1 1 2 3 4" "1 2 2 1 1 1 2 3" surface "${tiny}")
+file(WRITE ${PUMGEN_TEST_OUTPUT}/tiny-surface.msh "${surface}")
+pumgen_add_test(msh2.tiny-surface RANKS 1 SOURCE msh2 INPUT ${PUMGEN_TEST_OUTPUT}/tiny-surface.msh
+                EXPECT_ERROR "The mesh has no cells. If a gmsh model has physical groups")
+pumgen_add_test(msh4.periodic-tiny.thin RANKS 1 SOURCE msh4 INPUT periodic-tiny-v41.msh
+                EXPECT_ERROR "reach from one periodic boundary to the opposite one: 6")
+file(READ ${PUMGEN_TEST_FIXTURES}/layered.neu gambit)
+string(REPLACE "       1  6  4      261" "       1  6  4   999999" gambit "${gambit}")
+file(WRITE ${PUMGEN_TEST_OUTPUT}/layered-badvertex.neu "${gambit}")
+pumgen_add_test(gambit.badvertex RANKS 1 SOURCE gambit
+                INPUT ${PUMGEN_TEST_OUTPUT}/layered-badvertex.neu
+                EXPECT_ERROR "The cell 0 has the vertex 999998 , but the mesh has only 445 vertices")
+
 # velocity-aware sizing, with a material of shear wave speed 1 in group 1 and 2 in group 2
 if(EASI)
   configure_file(fixtures/velocity-settings.xml.in ${CMAKE_CURRENT_BINARY_DIR}/velocity-settings.xml
@@ -362,7 +399,7 @@ pumgen_add_test(msh4.mixed.packed RANKS 1 SOURCE msh4 INPUT mixed-v41.msh ARGS -
 # more ranks than vertices: the ranks without vertices take part in writing the identification
 foreach(input periodic-tiny periodic-tiny-binary)
   pumgen_add_test(msh4.${input}.np9 RANKS 9 SOURCE msh4 INPUT ${input}-v41.msh
-                  REFERENCE periodic-tiny.puml.h5 IDENTIFY)
+                  REFERENCE periodic-tiny.puml.h5 IDENTIFY ARGS --mesh-check=warning)
 endforeach()
 
 # cells of several kinds and orders: the hexahedron and the wedges of order 2, the others linear

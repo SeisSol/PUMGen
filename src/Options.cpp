@@ -76,6 +76,11 @@ void declareOptions(utils::Args& args) {
                      "Reader for msh4 meshes (default: auto, which reads binary MSH 4.1 files "
                      "with all ranks; serial: rank 0 reads the file)",
                      false);
+  args.addEnumOption("mesh-check", {"error", "warning", "none"}, 0,
+                     "Look for defects of the mesh which SeisSol cannot handle (default: error, "
+                     "which writes no file if there are any; warning: write it all the same; none: "
+                     "do not look for them)",
+                     false);
   args.addOption("velocity-check", 0,
                  "Compare the cell sizes with the velocity-aware mesh size of the "
                  "VelocityAwareMeshing element of a mesh attributes file (XML)",
@@ -146,6 +151,8 @@ utils::Args::Result parseOptions(int argc, char* const* argv, bool printHelp, Op
   }
   options.output.sourceFormat = MeshSourceNames[static_cast<std::size_t>(options.input.source)];
 
+  // the names of the option are in the order of the values
+  options.meshCheck = static_cast<MeshCheck>(args.getArgument<int>("mesh-check", 0));
   if (args.isSet("velocity-check")) {
     options.velocityCheck = args.getArgument<std::string>("velocity-check");
   }

@@ -14,8 +14,10 @@
 #   MIXED         (optional) also compare the offsets and kinds of the cells, and the VTKHDF view
 #   VTKHDF        (optional) also compare the VTKHDF view of a mesh of cells of one kind
 #   H5DIFF        h5diff executable, required together with REFERENCE
-#   EXPECT_ERROR  (optional) pumgen has to fail with a message matching this regular expression
+#   EXPECT_ERROR  (optional) pumgen has to fail with a message matching this regular expression, and
+#                 must not leave an output file
 #   EXPECT_OUTPUT (optional) the output of a successful run has to match this regular expression
+#   REJECT_OUTPUT (optional) the output of a successful run must not match this regular expression
 #   EXPECT_TEXTS  (optional) texts the output of a successful run has to contain in this order, with
 #                 '|' between them
 #   EXPECT_XDMF   (optional) the XDMF file next to the output has to match this regular expression
@@ -38,6 +40,9 @@ if(DEFINED EXPECT_ERROR)
   if(NOT log MATCHES "${EXPECT_ERROR}")
     message(FATAL_ERROR "pumgen failed without a message matching \"${EXPECT_ERROR}\"")
   endif()
+  if(EXISTS "${OUTPUT}")
+    message(FATAL_ERROR "pumgen failed, but it has written ${OUTPUT}")
+  endif()
   return()
 endif()
 
@@ -59,6 +64,10 @@ endif()
 
 if(DEFINED EXPECT_OUTPUT AND NOT log MATCHES "${EXPECT_OUTPUT}")
   message(FATAL_ERROR "The output does not match \"${EXPECT_OUTPUT}\"")
+endif()
+
+if(DEFINED REJECT_OUTPUT AND log MATCHES "${REJECT_OUTPUT}")
+  message(FATAL_ERROR "The output matches \"${REJECT_OUTPUT}\"")
 endif()
 
 if(DEFINED EXPECT_TEXTS)

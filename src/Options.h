@@ -12,11 +12,18 @@
 #include "utils/args.h"
 
 /**
+ * Whether to look for defects of the mesh, and what to do if there are some which SeisSol cannot
+ * handle: end with an error or write the mesh all the same.
+ */
+enum class MeshCheck { Error, Warning, Off };
+
+/**
  * What the user asks for on the command line.
  */
 struct Options {
   MeshSourceOptions input;
   puml::PumlFileOptions output;
+  MeshCheck meshCheck = MeshCheck::Error;
   /** A mesh attributes file whose velocity-aware mesh size the cells are compared with */
   std::optional<std::string> velocityCheck;
 };
