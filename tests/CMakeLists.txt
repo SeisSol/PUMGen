@@ -392,6 +392,22 @@ if(NETCDF)
     pumgen_add_test(netcdf.coarse.np${ranks} RANKS ${ranks} SOURCE netcdf INPUT coarse.nc
                     REFERENCE coarse-netcdf.puml.h5)
   endforeach()
+
+  # periodic sides, both in the same partition and in different ones
+  foreach(ranks 1 2 3 5)
+    pumgen_add_test(netcdf.periodic.np${ranks} RANKS ${ranks} SOURCE netcdf INPUT periodic.nc
+                    REFERENCE periodic-netcdf.puml.h5 IDENTIFY)
+  endforeach()
+  pumgen_add_test(netcdf.periodic-noranks RANKS 1 SOURCE netcdf INPUT tiny-periodic-noranks.nc
+                  EXPECT_ERROR "the file lacks the variable element_neighbor_ranks")
+  pumgen_add_test(netcdf.periodic-nopartner RANKS 1 SOURCE netcdf
+                  INPUT tiny-periodic-nopartner.nc EXPECT_ERROR "is not the neighbor of its neighbor")
+  pumgen_add_test(netcdf.periodic-turned RANKS 1 SOURCE netcdf INPUT tiny-periodic-turned.nc
+                  EXPECT_ERROR "does not match the side it belongs to")
+  pumgen_add_test(netcdf.periodic-sameindex RANKS 1 SOURCE netcdf
+                  INPUT tiny-periodic-sameindex.nc EXPECT_ERROR "belongs to more than one other side")
+  pumgen_add_test(netcdf.badvertex RANKS 1 SOURCE netcdf INPUT tiny-badvertex.nc
+                  EXPECT_ERROR "has the vertex 100 , but the partition only has 5 vertices")
 else()
   pumgen_add_test(netcdf.unavailable RANKS 1 SOURCE netcdf INPUT coarse.nc
                   EXPECT_ERROR "netCDF is not supported in this version")

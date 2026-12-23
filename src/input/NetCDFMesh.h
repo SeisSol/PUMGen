@@ -17,7 +17,8 @@ namespace puml {
 
 /**
  * Reads a mesh of tetrahedra in the netCDF format of older versions of SeisSol, which stores the
- * mesh in partitions. Collective.
+ * mesh in partitions. The sides with a periodic boundary condition have to have a neighbor, whose
+ * vertices are identified with theirs. Collective.
  */
 Mesh readNetCdf(const std::string& file, MPI_Comm comm);
 

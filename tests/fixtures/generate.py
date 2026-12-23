@@ -1023,6 +1023,32 @@ def generate_arc():
     model.write_reference("arc-partly.puml.h5", [2])
 
 
+def cubes(shape):
+    """A box of the given number of cubes with edges of length 1 in every direction, each of them
+    divided into six tetrahedra around its diagonal, such that opposite sides of the box fit to each
+    other. Returns the points, where the first direction runs fastest, and the cells."""
+    counts = [n + 1 for n in shape]
+    points = [(x, y, z) for z in range(counts[2]) for y in range(counts[1]) for x in range(counts[0])]
+    cells = []
+    for z, y, x in itertools.product(*(range(n) for n in reversed(shape))):
+        for order in itertools.permutations(range(3)):
+            corner = [x, y, z]
+            cell = [points.index(tuple(corner))]
+            for axis in order:
+                corner[axis] += 1
+                cell.append(points.index(tuple(corner)))
+            # an odd permutation turns the cell inside out
+            if np.linalg.det(np.eye(3)[list(order)]) < 0:
+                cell[2], cell[3] = cell[3], cell[2]
+            cells.append(cell)
+    return np.array(points), np.array(cells)
+
+
+def conditions_of(points, cells, condition):
+    """The boundary conditions of the faces of the cells, by a function of the three points of a face."""
+    return np.array([[condition(points[cell[list(face)]]) for face in FACE_NODES] for cell in cells])
+
+
 # the vertices of the sides of a tetrahedron in the netCDF format, in the order in which the
 # orientations of the sides count them, and which face of PUML every side is
 NETCDF_SIDES = [(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)]
@@ -1036,10 +1062,12 @@ class NetCdfMesh:
 
     conditions: the boundary conditions of every cell in the order of the faces of PUML
     parts: the partition of every cell
+    identified: for every point, one which stands for all it is the same as in a periodic mesh
     """
 
-    def __init__(self, points, cells, groups, conditions, parts):
+    def __init__(self, points, cells, groups, conditions, parts, identified=None):
         self.points = np.asarray(points, dtype="f8")
+        self.identified = np.arange(len(self.points)) if identified is None else np.asarray(identified)
         self.cells = np.asarray(cells)
         self.groups = np.asarray(groups)
         self.conditions = np.asarray(conditions)
@@ -1047,15 +1075,21 @@ class NetCdfMesh:
         self.members = [np.flatnonzero(self.parts == p) for p in range(self.parts.max() + 1)]
 
     def sides(self):
-        """The cells, with their sides, at every side; one or two."""
-        sides = {}
+        """The cells, with their sides, at every side; one or two. The periodic sides come last."""
+        inner, periodic = {}, {}
         for c, cell in enumerate(self.cells):
             for s, side in enumerate(NETCDF_SIDES):
-                sides.setdefault(frozenset(cell[list(side)]), []).append((c, s))
-        assert all(len(cells) <= 2 for cells in sides.values())
-        return sides
+                vertices = cell[list(side)]
+                if self.conditions[c, NETCDF_FACES[s]] == 6:
+                    periodic.setdefault(frozenset(self.identified[vertices]), []).append((c, s))
+                else:
+                    inner.setdefault(frozenset(vertices), []).append((c, s))
+        assert all(len(cells) <= 2 for cells in inner.values())
+        assert all(len(cells) == 2 for cells in periodic.values())
+        return list(inner.values()), list(periodic.values())
 
-    def write(self, path):
+    def write(self, path, omit=(), change=None):
+        """omit: variables to leave out; change: a function which changes the values in the file"""
         parts = len(self.members)
         cells = max(len(members) for members in self.members)
         local = np.concatenate([np.arange(len(members)) for members in self.members])
@@ -1074,21 +1108,26 @@ class NetCdfMesh:
             groups[p, : len(members)] = self.groups[members]
             coordinates[p, : len(vertices[p])] = self.points[vertices[p]]
 
-        # the sides between two partitions are numbered in both of them alike
-        exchanged = {}
-        for side in self.sides().values():
-            for (c, s), (d, t) in itertools.permutations(side) if len(side) == 2 else [side * 2]:
-                here, there = (self.parts[c], local[c], s), self.parts[d]
-                values["neighbor_ranks"][here] = there
-                # no neighbour in this partition: the number of its cells
-                values["neighbors"][here] = local[d] if d != c and here[0] == there else len(self.members[here[0]])
-                if d != c:
-                    values["neighbor_sides"][here] = t
-                    theirs = list(self.cells[d][list(NETCDF_SIDES[t])])
-                    values["side_orientations"][here] = theirs.index(self.cells[c][NETCDF_SIDES[s][0]])
-                if here[0] != there:
-                    pair = exchanged.setdefault((min(here[0], there), max(here[0], there)), {})
-                    values["mpi_indices"][here] = pair.setdefault(frozenset(side), len(pair))
+        # the sides between two partitions are numbered in both of them alike, those which are periodic
+        # by themselves
+        for sides in self.sides():
+            exchanged = {}
+            for side in sides:
+                for (c, s), (d, t) in itertools.permutations(side) if len(side) == 2 else [side * 2]:
+                    here, there = (self.parts[c], local[c], s), self.parts[d]
+                    values["neighbor_ranks"][here] = there
+                    # no neighbour in this partition: the number of its cells
+                    values["neighbors"][here] = local[d] if d != c and here[0] == there else len(self.members[here[0]])
+                    if d != c:
+                        values["neighbor_sides"][here] = t
+                        theirs = list(self.identified[self.cells[d][list(NETCDF_SIDES[t])]])
+                        first = self.identified[self.cells[c][NETCDF_SIDES[s][0]]]
+                        values["side_orientations"][here] = theirs.index(first)
+                    if here[0] != there:
+                        pair = exchanged.setdefault((min(here[0], there), max(here[0], there)), {})
+                        values["mpi_indices"][here] = pair.setdefault(frozenset(side), len(pair))
+        if change:
+            change(values)
 
         with netCDF4.Dataset(path, "w", format="NETCDF4") as out:
             out.createDimension("dimension", 3)
@@ -1099,8 +1138,9 @@ class NetCdfMesh:
             out.createDimension("vertices", coordinates.shape[1])
             out.createVariable("element_size", "i4", ("partitions",))[:] = [len(m) for m in self.members]
             for name, data in values.items():
-                last = "element_vertices_dim" if name == "vertices" else "element_sides"
-                out.createVariable(f"element_{name}", "i4", ("partitions", "elements", last))[:] = data
+                if name not in omit:
+                    last = "element_vertices_dim" if name == "vertices" else "element_sides"
+                    out.createVariable(f"element_{name}", "i4", ("partitions", "elements", last))[:] = data
             out.createVariable("element_group", "i4", ("partitions", "elements"))[:] = groups
             out.createVariable("vertex_size", "i4", ("partitions",))[:] = [len(v) for v in vertices]
             out.createVariable("vertex_coordinates", "f8", ("partitions", "vertices", "dimension"))[:] = coordinates
@@ -1114,6 +1154,10 @@ class NetCdfMesh:
             out.create_dataset("group", data=self.groups[cells].astype("<i4"))
             packed = (self.conditions[cells] << np.array([0, 8, 16, 24])).sum(axis=1)
             out.create_dataset("boundary", data=packed.astype("<i4"))
+            if (self.conditions == 6).any():
+                classes = list(self.identified[order])
+                identify = np.array([classes.index(representative) for representative in classes])
+                out.create_dataset("identify", data=identify.astype("<u8"))
 
 
 def generate_netcdf():
@@ -1127,6 +1171,62 @@ def generate_netcdf():
     print("netCDF: cells per partition:", [len(members) for members in mesh.members])
     mesh.write("coarse.nc")
     mesh.write_reference("coarse-netcdf.puml.h5")
+
+
+def periodic_box(shape, directions, parts):
+    """A box of cubes which is periodic in some directions, with a free surface on top and an
+    absorbing boundary elsewhere, in the netCDF format.
+
+    parts: the partition of a cell, by its centre
+    """
+    points, cells = cubes(shape)
+
+    def condition(face):
+        for axis in range(3):
+            if (face[:, axis] == 0).all() or (face[:, axis] == shape[axis]).all():
+                return 6 if axis in directions else 1 if (face[:, 2] == shape[2]).all() else 5
+        return 0
+
+    # the points at the end of a periodic direction are those at its beginning
+    wrapped = points.copy()
+    for axis in directions:
+        wrapped[points[:, axis] == shape[axis], axis] = 0
+    identified = [points.tolist().index(point) for point in wrapped.tolist()]
+    centres = points[cells].mean(axis=1)
+    groups = np.where(centres[:, 2] < 1, 2, 1)
+    return NetCdfMesh(points, cells, groups, conditions_of(points, cells, condition), [parts(*x) for x in centres],
+                      identified)
+
+
+def generate_netcdf_periodic():
+    """A mesh with periodic sides in the same partition, and in two others which also have a common
+    inner boundary; and small ones whose periodic sides do not fit together."""
+    mesh = periodic_box((3, 3, 2), (0, 1), lambda x, y, z: (0, 1 if x < 1 else 2, 3)[int(y)])
+    print("netCDF, periodic: cells per partition:", [len(members) for members in mesh.members])
+    mesh.write("periodic.nc")
+    mesh.write_reference("periodic-netcdf.puml.h5")
+
+    # two pairs of periodic sides, both between the two partitions
+    small = periodic_box((1, 1, 1), (0,), lambda x, y, z: int(x > 0.5))
+
+    def no_partner(values):
+        values["boundaries"][tuple(np.argwhere(values["boundaries"] == 6)[0])] = 5
+
+    def turned(values):
+        orientations = values["side_orientations"]
+        orientations[values["boundaries"] == 6] = (orientations[values["boundaries"] == 6] + 1) % 3
+
+    def same_index(values):
+        values["mpi_indices"][values["boundaries"] == 6] = 0
+
+    def bad_vertex(values):
+        values["vertices"][1, 0, 3] = 100
+
+    small.write("tiny-periodic-noranks.nc", omit=("neighbor_ranks",))
+    small.write("tiny-periodic-nopartner.nc", change=no_partner)
+    small.write("tiny-periodic-turned.nc", change=turned)
+    small.write("tiny-periodic-sameindex.nc", change=same_index)
+    small.write("tiny-badvertex.nc", change=bad_vertex)
 
 
 def write_vtkhdf_reference(path, linear_reference):
@@ -1150,6 +1250,7 @@ def main():
     write_vtkhdf_reference("coarse-vtkhdf.puml.h5", "coarse.puml.h5")
     generate_periodic()
     generate_periodic_tiny()
+    generate_periodic_blocks()
     generate_tiny()
     generate_mixed()
     generate_mixed_high_order()
@@ -1157,9 +1258,9 @@ def main():
     generate_ball()
     generate_arc()
     generate_netcdf()
+    generate_netcdf_periodic()
     gmsh.finalize()
 
 
 if __name__ == "__main__":
     main()
-    generate_periodic_blocks()
